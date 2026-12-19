@@ -83,7 +83,7 @@ function writeBobDb(home, sessionId, messages, taskType = 'normal') {
         content: message.content,
         id: message.id,
       }),
-      index + 1,
+      message.createdAt ?? index + 1,
     );
   });
   db.close();
@@ -226,6 +226,41 @@ describe('bob database capture source', () => {
     assert.match(out.raw, /Noted: Drizzle/);
     assert.doesNotMatch(out.raw, /You are Bob/);
     assert.equal(out.offset, 3);
+  });
+
+  test('keeps conversation order when Bob stamps one created_at', async (t) => {
+    const home = makeTempDir(t, 'order');
+    const db = writeBobDb(home, 'sess-order', [
+      {
+        id: 'ffff-user',
+        role: 'user',
+        content: 'Remember we chose Drizzle.',
+        createdAt: 50,
+      },
+      {
+        id: 'aaaa-assistant',
+        role: 'assistant',
+        content: 'Noted: Drizzle.',
+        createdAt: 50,
+      },
+    ]);
+    const script = `
+      process.env.HOME = ${JSON.stringify(home)};
+      process.env.USERPROFILE = ${JSON.stringify(home)};
+      process.env.SUPERMEMORY_BOB_DB = ${JSON.stringify(db)};
+      const { readRawDelta } = require(${JSON.stringify(join(HOOKS_DIR, 'lib', 'session.js'))});
+      const delta = readRawDelta('sess-order', { destination: 'test' });
+      console.log(delta.raw);
+    `;
+    const result = spawnSync('node', ['-e', script], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    const userAt = result.stdout.indexOf('Remember we chose Drizzle.');
+    const assistantAt = result.stdout.indexOf('Noted: Drizzle.');
+    assert.ok(userAt >= 0 && assistantAt >= 0);
+    assert.ok(
+      userAt < assistantAt,
+      'user turn should stay ahead of the assistant reply',
+    );
   });
 });
 

@@ -79,7 +79,7 @@ function readMessages(sessionId) {
   try {
     const rows = db
       .prepare(
-        'SELECT id, task_id, role, data, created_at FROM messages WHERE task_id = ? ORDER BY created_at ASC, id ASC',
+        'SELECT id, task_id, role, data, created_at FROM messages WHERE task_id = ? ORDER BY created_at ASC, rowid ASC',
       )
       .all(sessionId);
     return rows.map((row) => {
