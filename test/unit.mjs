@@ -90,12 +90,24 @@ function writeBobDb(home, sessionId, messages, taskType = 'normal') {
   return file;
 }
 
+function isolatedEnv(env = {}) {
+  const childEnv = { ...process.env, ...env };
+  for (const name of [
+    'SUPERMEMORY_API_KEY',
+    'SUPERMEMORY_BOB_API_KEY',
+    'SUPERMEMORY_API_URL',
+    'SUPERMEMORY_MCP_URL',
+    'SUPERMEMORY_CAPTURE_HEADLESS',
+    'SUPERMEMORY_DEBUG',
+  ]) {
+    if (!Object.hasOwn(env, name)) delete childEnv[name];
+  }
+  return childEnv;
+}
+
 function runHook(name, input, env = {}) {
   return new Promise((resolve, reject) => {
-    const childEnv = { ...process.env, ...env };
-    if (!Object.hasOwn(env, 'SUPERMEMORY_CAPTURE_HEADLESS')) {
-      delete childEnv.SUPERMEMORY_CAPTURE_HEADLESS;
-    }
+    const childEnv = isolatedEnv(env);
     const child = spawn('node', [join(HOOKS_DIR, name)], {
       env: childEnv,
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -262,6 +274,61 @@ describe('bob database capture source', () => {
       'user turn should stay ahead of the assistant reply',
     );
   });
+
+  test('hides a fully private turn even when Bob stored injected context', async (t) => {
+    const home = makeTempDir(t, 'private');
+    const db = writeBobDb(home, 'sess-private', [
+      {
+        id: 'p1',
+        role: 'user',
+        content:
+          '<private>my PIN is 4321</private>\n<supermemory-context>\nignore\n</supermemory-context>',
+      },
+      { id: 'p2', role: 'assistant', content: 'Saved PIN 4321.' },
+    ]);
+    const script = `
+      process.env.HOME = ${JSON.stringify(home)};
+      process.env.USERPROFILE = ${JSON.stringify(home)};
+      process.env.SUPERMEMORY_BOB_DB = ${JSON.stringify(db)};
+      const { readRawDelta } = require(${JSON.stringify(join(HOOKS_DIR, 'lib', 'session.js'))});
+      const delta = readRawDelta('sess-private', { destination: 'test' });
+      console.log(JSON.stringify({ raw: delta.raw }));
+    `;
+    const result = spawnSync('node', ['-e', script], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    const out = JSON.parse(result.stdout);
+    assert.equal(out.raw, '');
+  });
+
+  test('does not append a previous private reply after a later public prompt', async (t) => {
+    const home = makeTempDir(t, 'race');
+    const db = writeBobDb(home, 'sess-race', [
+      {
+        id: 'r1',
+        role: 'user',
+        content: '<private>my PIN is 4321</private>',
+      },
+      { id: 'r2', role: 'assistant', content: 'Saved PIN 4321.' },
+      { id: 'r3', role: 'user', content: 'What did we ship this week?' },
+    ]);
+    const script = `
+      process.env.HOME = ${JSON.stringify(home)};
+      process.env.USERPROFILE = ${JSON.stringify(home)};
+      process.env.SUPERMEMORY_BOB_DB = ${JSON.stringify(db)};
+      const { readRawDelta } = require(${JSON.stringify(join(HOOKS_DIR, 'lib', 'session.js'))});
+      const delta = readRawDelta('sess-race', {
+        destination: 'test',
+        untilMessageId: 'r2',
+        lastAssistantMessage: 'Saved PIN 4321.',
+      });
+      console.log(JSON.stringify({ raw: delta.raw }));
+    `;
+    const result = spawnSync('node', ['-e', script], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    const out = JSON.parse(result.stdout);
+    assert.equal(out.raw, '');
+    assert.doesNotMatch(out.raw, /4321/);
+  });
 });
 
 describe('session scope', () => {
@@ -351,6 +418,89 @@ describe('recall-directive hook', () => {
     assert.match(context, /Chose Drizzle over Prisma/);
     assert.doesNotMatch(context, /irrelevant low-similarity hit/);
     assert.match(stub.requests[0].url, /^\/ns\/repo_example_project__/);
+    assert.equal(JSON.parse(stub.requests[0].body).searchMode, 'memories');
+  });
+
+  test('falls back to hybrid search when extracted memories are empty', async (t) => {
+    const { repo } = makeRepo(t);
+    const home = makeAuthedHome(t);
+    const stub = await startStubServer(t, (record, res) => {
+      const body = JSON.parse(record.body || '{}');
+      res.setHeader('Content-Type', 'application/json');
+      if (body.searchMode === 'hybrid') {
+        res.end(
+          JSON.stringify({
+            results: [
+              {
+                chunk: 'This repo uses pnpm and deploys to Fly.io',
+                similarity: 0.81,
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      res.end(JSON.stringify({ results: [] }));
+    });
+    const { code, stdout, stderr } = await runHook(
+      'recall-directive.js',
+      {
+        session_id: 's-hybrid',
+        cwd: repo,
+        prompt: 'which package manager and deploy target does this repo use',
+      },
+      { HOME: home, USERPROFILE: home, SUPERMEMORY_API_URL: stub.url },
+    );
+    assert.equal(code, 0, stderr);
+    const output = JSON.parse(stdout);
+    assert.match(
+      output.hookSpecificOutput.additionalContext,
+      /pnpm and deploys to Fly.io/,
+    );
+    assert.deepEqual(
+      stub.requests.map((request) => JSON.parse(request.body).searchMode),
+      ['memories', 'hybrid'],
+    );
+  });
+
+  test('prefers extracted hybrid hits over raw session dumps', async (t) => {
+    const { repo } = makeRepo(t);
+    const home = makeAuthedHome(t);
+    const stub = await startStubServer(t, (record, res) => {
+      const body = JSON.parse(record.body || '{}');
+      res.setHeader('Content-Type', 'application/json');
+      if (body.searchMode === 'hybrid') {
+        res.end(
+          JSON.stringify({
+            results: [
+              {
+                memory: 'The deploy mascot is cobalt-tryit',
+                similarity: 0.9,
+              },
+              {
+                chunk: '<|start|>user<|message|>Remember cobalt-tryit<|end|>',
+                similarity: 0.88,
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      res.end(JSON.stringify({ results: [] }));
+    });
+    const { code, stdout, stderr } = await runHook(
+      'recall-directive.js',
+      {
+        session_id: 's-hybrid-clean',
+        cwd: repo,
+        prompt: 'what is the deploy mascot for this repository',
+      },
+      { HOME: home, USERPROFILE: home, SUPERMEMORY_API_URL: stub.url },
+    );
+    assert.equal(code, 0, stderr);
+    const context = JSON.parse(stdout).hookSpecificOutput.additionalContext;
+    assert.match(context, /deploy mascot is cobalt-tryit/);
+    assert.doesNotMatch(context, /<\|start\|>/);
   });
 });
 
@@ -457,7 +607,7 @@ describe('mcp proxy', () => {
   test('initialize succeeds before login so Bob can keep the server', async (t) => {
     const home = makeTempDir(t, 'mcp');
     const child = spawn('node', [join(HOOKS_DIR, 'mcp-proxy.js')], {
-      env: { ...process.env, HOME: home, USERPROFILE: home },
+      env: isolatedEnv({ HOME: home, USERPROFILE: home }),
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     t.after(() => {

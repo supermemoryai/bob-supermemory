@@ -34,6 +34,7 @@ const MAX_RESULTS = 15;
 const MAX_RESULT_CHARS = 300;
 const MIN_SIMILARITY = 0.55;
 const SEARCH_TIMEOUT_MS = 4000;
+const HYBRID_TIMEOUT_MS = 4000;
 const MAX_SEEN_HASHES = 500;
 
 function shouldSkip(prompt) {
@@ -102,8 +103,8 @@ function formatDiscovery(namespace) {
 No stored memories matched this prompt for this project.
 
 Deeper history may still exist. Search it with the supermemory search_memory
-tool — exposed as mcp__…supermemory__search_memory; if its schema is not
-loaded, resolve the exact name with ToolSearch("+supermemory search_memory").
+tool (mcp__…supermemory__search_memory). If the tool is not listed, run /mcp
+and confirm the supermemory server is connected.
 
 - Scope to this project with containerTag: "${namespace}"
 - Omit containerTag to use this project's default space.
@@ -112,6 +113,32 @@ loaded, resolve the exact name with ToolSearch("+supermemory search_memory").
 Worth a call when the user refers to past decisions, earlier sessions, or says
 "remember" / "we decided" / "last time". Skip it for self-contained tasks.
 </supermemory-recall>`;
+}
+
+function isSessionDump(text) {
+  return text.includes('<|start|>') || text.includes('<|end|>');
+}
+
+function collectResults(response, { allowSessionDumps = false } = {}) {
+  const batchHashes = new Set();
+  return (response || [])
+    .filter((r) => resultText(r))
+    .filter((r) => allowSessionDumps || !isSessionDump(resultText(r)))
+    .filter(
+      (r) => !Number.isFinite(r.similarity) || r.similarity >= MIN_SIMILARITY,
+    )
+    .filter((r) => {
+      const hash = hashText(resultText(r));
+      if (batchHashes.has(hash)) return false;
+      batchHashes.add(hash);
+      return true;
+    })
+    .slice(0, MAX_RESULTS)
+    .map((r) => ({
+      memory: resultText(r),
+      title: r.title,
+      filepath: r.filepath,
+    }));
 }
 
 function formatRecall(results, namespace) {
@@ -178,34 +205,33 @@ async function main() {
       ? cachedRecall(cacheScope, query, input.session_id)
       : null;
     if (results) {
+      const cleaned = results.filter(
+        (r) => resultText(r) && !isSessionDump(resultText(r)),
+      );
+      results = cleaned.length > 0 ? cleaned : results;
       debugLog(settings, 'Recall served from the recent-query cache');
     } else {
-      const response = await searchMemories(baseUrl, apiKey, namespace, query, {
-        timeoutMs: Math.max(
-          1,
-          SEARCH_TIMEOUT_MS - (Date.now() - requestStarted),
-        ),
+      const memoriesTimeout = Math.max(
+        1,
+        SEARCH_TIMEOUT_MS - (Date.now() - requestStarted),
+      );
+      let response = await searchMemories(baseUrl, apiKey, namespace, query, {
+        timeoutMs: memoriesTimeout,
+        searchMode: 'memories',
       });
-
-      const batchHashes = new Set();
-      results = (response || [])
-        .filter((r) => resultText(r))
-        .filter(
-          (r) =>
-            !Number.isFinite(r.similarity) || r.similarity >= MIN_SIMILARITY,
-        )
-        .filter((r) => {
-          const hash = hashText(resultText(r));
-          if (batchHashes.has(hash)) return false;
-          batchHashes.add(hash);
-          return true;
-        })
-        .slice(0, MAX_RESULTS)
-        .map((r) => ({
-          memory: resultText(r),
-          title: r.title,
-          filepath: r.filepath,
-        }));
+      results = collectResults(response);
+      // Extracted memories can lag a saved session. Fall back to hybrid search
+      // so the next prompt can still recall what was just stored.
+      if (results.length === 0) {
+        response = await searchMemories(baseUrl, apiKey, namespace, query, {
+          timeoutMs: HYBRID_TIMEOUT_MS,
+          searchMode: 'hybrid',
+        });
+        results = collectResults(response);
+        if (results.length === 0) {
+          results = collectResults(response, { allowSessionDumps: true });
+        }
+      }
       if (settings.dedupeRecallQueries) {
         cacheRecall(cacheScope, query, input.session_id, results);
       }

@@ -56,6 +56,9 @@ function cleanContent(text) {
   return text
     .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
     .replace(/<supermemory-context>[\s\S]*?<\/supermemory-context>/g, '')
+    .replace(/<supermemory-status>[\s\S]*?<\/supermemory-status>/g, '')
+    .replace(/<supermemory-recall>[\s\S]*?<\/supermemory-recall>/g, '')
+    .replace(/<supermemory-containers>[\s\S]*?<\/supermemory-containers>/g, '')
     .trim();
 }
 

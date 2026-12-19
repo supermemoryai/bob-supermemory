@@ -1,24 +1,30 @@
-# bob-supermemory
+# Supermemory for IBM Bob
 
-Persistent memory for IBM Bob, powered by [Supermemory](https://supermemory.ai).
+Bob remembers this repository across sessions. Tell it a decision once. The next session can use it.
 
-Bob recalls project context on every prompt, saves what you work on, and shares one memory space per repository with the Claude Code, Codex, Cursor, OpenCode, and Antigravity plugins.
+Works with Bob Shell 2.1+ and the same project memory space as the Claude Code, Codex, Cursor, OpenCode, and Antigravity plugins.
 
-## Installation
+## Before you start
 
-Requires Node.js 22.15+ (the same floor as Bob Shell) and Bob Shell 2.1+.
+1. Install [Bob Shell](https://bob.ibm.com/docs/shell/getting-started/install-and-setup). IBM asks for Node.js 24 or later.
+2. Sign in to Bob. Interactive sessions use IBMid or SSO. `bob run` needs `BOB_API_KEY`.
+3. Have a [Supermemory](https://console.supermemory.ai) account. Browser sign-in is enough. An API key also works.
+
+This installer needs Node.js 22.15 or later on your PATH, because the hooks read Bob's local task database.
+
+## Install
+
+The GitHub repo is private. Clone it with an account that can read `supermemoryai/bob-supermemory`:
 
 ```bash
-git clone https://github.com/supermemoryai/bob-supermemory.git
+gh repo clone supermemoryai/bob-supermemory
 cd bob-supermemory
 node scripts/install.mjs
 ```
 
-That copies the plugin to `~/.bob/plugins/supermemory` and installs slash commands under `~/.bob/commands/`. Bob loads custom agents only from a workspace `.bob/agents/` folder, so copy `agents/context-gatherer.md` there if you want it as a subagent. The `supermemory:context-gatherer` skill works without that copy.
+The installer copies the plugin to `~/.bob/plugins/supermemory` and adds slash commands under `~/.bob/commands/`. Bob loads both on the next session. Restart Bob if a session is already open.
 
-Trust the project folder (`--trust`, or `/permissions`). Bob runs plugin hooks only in trusted folders. `bob run` treats a folder as trusted unless that folder was marked untrusted.
-
-Start a new Bob session. The first one opens the browser to connect Supermemory. To use an API key instead:
+To use an API key instead of the browser:
 
 ```bash
 export SUPERMEMORY_API_KEY="sm_..."
@@ -26,61 +32,96 @@ export SUPERMEMORY_API_KEY="sm_..."
 
 `SUPERMEMORY_BOB_API_KEY` also works and wins over `SUPERMEMORY_API_KEY`.
 
-Bob starts plugin MCP servers with a short environment list (`HOME`, `PATH`, and a few others). This plugin copies the Supermemory key and URL variables into the MCP server so an env key works for tools as well as hooks. After browser login, the saved credentials file is enough.
+## Try it
 
-## Features
+1. Open a terminal in your project.
+2. Start Bob:
+
+```bash
+bob chat
+```
+
+3. If Bob asks whether you trust the folder, choose **Trust folder**. Plugin hooks, skills, and MCP servers load only in a trusted folder. You can also start with `bob chat --trust`.
+4. If this is the first Supermemory session, finish the browser sign-in. Memory turns on from your next message if the first prompt started before sign-in finished.
+5. Tell Bob a fact it cannot guess from the files:
+
+```text
+Remember: this repo uses pnpm, and production deploys go to Fly.io.
+```
+
+6. Start a new task with `/clear`, or quit and run `bob chat` again.
+7. Ask:
+
+```text
+Which package manager does this repository use, and where do production deploys go?
+```
+
+Bob should answer from the earlier session. Lines that came from Supermemory are marked with ◪.
+
+Check the connection any time:
+
+```text
+/supermemory-status
+```
+
+## What you get
 
 | | |
 | --- | --- |
-| Direct recall | Before Bob answers a prompt, the hook searches extracted memories and injects fresh matches. Until those memories exist, Bob can still search saved sessions with `search_memory`. |
-| Hosted MCP tools | `search_memory`, `add_memory`, `whoAmI`, and the rest use the same credentials as the hooks. Read-only tools are always allowed. |
-| Auto capture | When a turn ends, new conversation text is saved from Bob's local task database. |
-| Shared repo memory | Captures use `repo_<name>__<hash>`, the same space as the other coding-agent plugins. |
-| Skills and slash commands | `/supermemory-index`, `/supermemory-status`, `/supermemory-allow-scope`, `/supermemory-login`, `/supermemory-logout`. |
-| Context gatherer | A skill fans out searches and returns a short brief. Copy `agents/context-gatherer.md` into `.bob/agents/` to use it as a subagent. |
+| Recall on every prompt | Before Bob answers, the plugin searches this repo's memory and adds matching facts to the prompt. No extra command. |
+| Saved sessions | When a turn ends, the new conversation is stored for later sessions. |
+| Search tools | Bob can call `search_memory` and the other Supermemory MCP tools. Read-only tools do not ask for approval. |
+| Shared repo memory | The same `repo_<name>__<hash>` space is used by the other coding-agent plugins. |
+| Commands | `/supermemory-status`, `/supermemory-login`, `/supermemory-logout`, `/supermemory-index`, `/supermemory-allow-scope`. |
 
-## How it works
+Plugin skills also appear as `$supermemory:status`, `$supermemory:index`, and `$supermemory:context-gatherer`. Type `$` to open Bob's skill picker, or `/skills`. Bob asks before it runs a skill unless `"skill"` is in `approval.allowed_permissions`. See [Skills](https://bob.ibm.com/docs/shell/features/skills).
 
-Bob plugins can bundle `plugin.json`, `skills/`, `mcp.json`, and `hooks/hooks.json`. This plugin registers four hooks:
+## If something does not work
 
-| Hook | What it does |
-| --- | --- |
-| `SessionStart` | Signs in if needed and injects profile context for this project. |
-| `UserPromptSubmit` | Searches Supermemory with the prompt and injects matches. |
-| `PreToolUse` | Shows read-only Supermemory activity. It does not approve writes. |
-| `Stop` | Hands the new turns to a background worker. Bob waits for Stop, so the worker keeps the turn short. |
+**Bob does not remember the fact.** Confirm `/supermemory-status` says authenticated. Then ask again in a new task. The first save can take a short time to become searchable.
 
-Bob's Stop payload has no transcript path. Capture reads `~/.bob/db/bob.db` by task id (`~/.bob/dev-db/bob.db` when `NODE_ENV=development`), skips system rows, redacts secrets, and uploads the turns. Cloud does not yet parse IBM Bob session JSONL, so the plugin formats the turns before upload.
+**`/supermemory-status` is missing.** Restart Bob after install. Type `/supermemory` and look for the command.
 
-Headless runs (`bob run`, `-p`, `--prompt`) skip memory unless `SUPERMEMORY_CAPTURE_HEADLESS=true`. Subagent and subtask rows are skipped unless `SUPERMEMORY_CAPTURE_SUBAGENTS=true`.
+**MCP tools are missing.** Run `/mcp` and confirm the supermemory server is connected. Trusted-folder rules apply: an untrusted folder does not load MCP servers. See [Trusted folders](https://bob.ibm.com/docs/shell/security/trusted-folders) and [MCP](https://bob.ibm.com/docs/shell/configuration/mcp/mcp-bobshell).
+
+**Hooks did not run.** In a session, run `/hooks` and confirm the Supermemory hooks are listed and on. See [Lifecycle hooks](https://bob.ibm.com/docs/shell/configuration/lifecycle-hooks).
+
+**You signed out.** Run `/supermemory-login`.
+
+**`bob run` did not save or recall.** Headless runs skip memory unless you set `SUPERMEMORY_CAPTURE_HEADLESS=true`. Interactive `bob chat` is the normal path.
+
+## Optional: index the repo
+
+In Agent mode, run `/supermemory-index`. Bob reads the project and saves architecture, conventions, and how to run it.
+
+For a deeper memory brief before a large task, type `$supermemory:context-gatherer`.
+
+Bob loads custom subagents from the project's `.bob/agents/` folder. To use the gatherer as a subagent in one repo:
+
+```bash
+mkdir -p .bob/agents
+cp ~/.bob/plugins/supermemory/agents/context-gatherer.md .bob/agents/
+```
 
 ## Shared memory
 
+Each git repo gets one space:
+
 ```text
 repo_<project-name>__<remote-hash>
-sm_scope: personal
 ```
 
-A namespace pinned in `.bob/.supermemory/config.json` or Claude Code's `.claude/.supermemory-claude/config.json` is honored after you allow a foreign space with `/supermemory-allow-scope`.
-
-## Configuration
-
-Global settings live in `~/.supermemory-bob/settings.json`. Credentials live in `~/.supermemory-bob/credentials.json`.
-
-| Variable | Purpose |
-| --- | --- |
-| `SUPERMEMORY_API_KEY` | Cloud or local server key |
-| `SUPERMEMORY_BOB_API_KEY` | Bob-specific key; wins over `SUPERMEMORY_API_KEY` |
-| `SUPERMEMORY_API_URL` | REST base URL |
-| `SUPERMEMORY_MCP_URL` | Hosted MCP override |
-| `SUPERMEMORY_CAPTURE_HEADLESS` | Capture `bob run` sessions |
-| `SUPERMEMORY_DEBUG` | Debug logs on stderr |
+A different space in `.bob/.supermemory/config.json` stays off until you run `/supermemory-allow-scope`. Claude Code's `.claude/.supermemory-claude/config.json` is honored the same way.
 
 ## Uninstall
+
+From the cloned repo:
 
 ```bash
 node scripts/install.mjs --uninstall
 ```
+
+Saved memories stay in your Supermemory account.
 
 ## License
 

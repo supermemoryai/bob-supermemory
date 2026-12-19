@@ -47,9 +47,16 @@ function toEntry(message) {
   };
 }
 
+function boundMessages(sessionId, untilMessageId) {
+  const messages = readMessages(sessionId);
+  if (!untilMessageId) return messages;
+  const idx = messages.findIndex((message) => message.id === untilMessageId);
+  return idx === -1 ? messages : messages.slice(0, idx + 1);
+}
+
 function readRawDelta(sessionId, options = {}) {
   const destination = options.destination || '';
-  const messages = readMessages(sessionId);
+  const messages = boundMessages(sessionId, options.untilMessageId);
   const cursor = readCursor(sessionId, destination);
   let start = 0;
   if (cursor.lastId) {
@@ -73,7 +80,7 @@ function readRawDelta(sessionId, options = {}) {
     const text = cleanContent(message.text);
     if (message.role === 'user') {
       hidden =
-        isFullyPrivate(message.text) ||
+        isFullyPrivate(text) ||
         (!options.captureSubagents &&
           isHostNotificationEntry(toEntry(message)));
       if (!openingSeen && text) {
@@ -106,7 +113,17 @@ function readRawDelta(sessionId, options = {}) {
 
   const lastAssistantMessage = asText(options.lastAssistantMessage);
   const finalText = cleanContent(lastAssistantMessage);
-  if (finalText && !hidden && sha256(finalText) !== lastReply) {
+  const lastTurn = [...messages]
+    .reverse()
+    .find((message) => message.role !== 'system');
+  // Stop can fire before the assistant row is flushed. Only use the hook's
+  // last reply when this capture still ends on the user turn that produced it.
+  if (
+    finalText &&
+    !hidden &&
+    lastTurn?.role === 'user' &&
+    sha256(finalText) !== lastReply
+  ) {
     kept.push(
       JSON.stringify({
         type: 'assistant',

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { spawnSync } from 'node:child_process';
 import {
   cpSync,
   existsSync,
@@ -16,6 +17,24 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pluginDest = join(homedir(), '.bob', 'plugins', 'supermemory');
 const commandsDest = join(homedir(), '.bob', 'commands');
 const args = new Set(process.argv.slice(2));
+
+function fail(message) {
+  console.error(message);
+  process.exit(1);
+}
+
+function nodeOk() {
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  return major > 22 || (major === 22 && minor >= 15);
+}
+
+function commandExists(name) {
+  const result = spawnSync(name, ['--version'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  return result.status === 0;
+}
 
 function copyPlugin() {
   mkdirSync(dirname(pluginDest), { recursive: true });
@@ -59,10 +78,39 @@ if (args.has('--uninstall')) {
   process.exit(0);
 }
 
+if (!nodeOk()) {
+  fail(
+    `Supermemory for IBM Bob needs Node.js 22.15 or later. This shell is running ${process.versions.node}.`,
+  );
+}
+if (!existsSync(join(root, 'plugin.json'))) {
+  fail(
+    'plugin.json is missing. Run the installer from the bob-supermemory folder.',
+  );
+}
+if (!commandExists('bob')) {
+  fail(
+    'IBM Bob Shell is not on PATH. Install it from https://bob.ibm.com/docs/shell/getting-started/install-and-setup, then run this installer again.',
+  );
+}
+
 copyPlugin();
 installCommands();
+
 console.log(`Installed Supermemory to ${pluginDest}`);
+console.log('');
+console.log('Try it:');
+console.log('  1. cd to your project');
+console.log('  2. bob chat');
+console.log('  3. If Bob asks, trust the folder');
 console.log(
-  'Slash commands: /supermemory-index /supermemory-status /supermemory-allow-scope /supermemory-login /supermemory-logout',
+  '  4. Tell Bob a project fact, then start a new session and ask for it',
 );
-console.log('Trust the project folder, then start a new Bob session.');
+console.log('  5. Type /supermemory-status to confirm the connection');
+console.log('');
+console.log(
+  'Slash commands: /supermemory-status  /supermemory-login  /supermemory-logout  /supermemory-index  /supermemory-allow-scope',
+);
+console.log(
+  'Skills: $supermemory:status  $supermemory:index  $supermemory:context-gatherer',
+);

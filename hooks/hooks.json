@@ -17,7 +17,7 @@
           {
             "type": "command",
             "command": "node \"${PLUGIN_ROOT}/hooks/recall-directive.js\"",
-            "timeout": 8
+            "timeout": 12
           }
         ]
       }

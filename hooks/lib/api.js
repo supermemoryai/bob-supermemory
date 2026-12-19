@@ -45,6 +45,7 @@ async function searchMemories(baseUrl, apiKey, namespace, query, options = {}) {
   return client(baseUrl, apiKey, options).search(namespace, query, {
     threshold: 0.55,
     limit: 15,
+    searchMode: options.searchMode ?? 'memories',
   });
 }
 

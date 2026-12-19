@@ -175,7 +175,7 @@ async function main() {
         });
         output(
           `<supermemory-status>
-Supermemory is signed out. To reconnect, run: node "${path.join(__dirname, 'lib/auth.js')}" login
+Supermemory is signed out. To reconnect, run /supermemory-login.
 Or set the SUPERMEMORY_API_KEY environment variable.
 </supermemory-status>`,
           [`${MARK} signed out; run login to reconnect`],
@@ -206,7 +206,7 @@ Supermemory at ${getBaseUrl(cwd, projectConfig)} needs an API key. Set SUPERMEMO
       try {
         apiKey = await startBackgroundAuth(
           oauthConfig,
-          Math.max(1, 20000 - (Date.now() - authStartedAt)),
+          Math.max(1, 8000 - (Date.now() - authStartedAt)),
         );
       } catch (authErr) {
         writeState(sessionId, 'context', {
@@ -215,8 +215,8 @@ Supermemory at ${getBaseUrl(cwd, projectConfig)} needs an API key. Set SUPERMEMO
         });
         output(
           `<supermemory-status>
-${authErr.message === 'AUTH_PENDING' ? 'Finish connecting Supermemory in the browser window (you have 5 minutes). Memory turns on from your next message.' : 'Authentication failed. Start a new session to retry login.'}
-If the browser did not open, run: node "${path.join(__dirname, 'lib/auth.js')}" login
+${authErr.message === 'AUTH_PENDING' ? 'Finish connecting Supermemory in the browser window. Memory turns on from your next message.' : 'Authentication failed. Run /supermemory-login to retry.'}
+If the browser did not open, run /supermemory-login.
 Or set the SUPERMEMORY_API_KEY environment variable.
 </supermemory-status>`,
           [captureFailureNotice()?.systemMessage],

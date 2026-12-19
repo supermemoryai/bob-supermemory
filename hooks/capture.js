@@ -3,9 +3,19 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { readMessages } = require('./lib/bob-db');
 const { getSkipReason } = require('./lib/session-scope');
 const { loadSettings, debugLog } = require('./lib/settings');
 const { readStdin, writeOutput } = require('./lib/stdin');
+
+function snapshotUntilMessageId(sessionId) {
+  try {
+    const messages = readMessages(sessionId);
+    return messages.at(-1)?.id || null;
+  } catch {
+    return null;
+  }
+}
 
 const PENDING_DIR = path.join(os.homedir(), '.supermemory-bob', 'pending');
 
@@ -30,6 +40,7 @@ async function main() {
       sessionId: input.session_id,
       cwd: input.cwd || process.cwd(),
       lastAssistantMessage: input.last_assistant_message || null,
+      untilMessageId: snapshotUntilMessageId(input.session_id),
     };
 
     if (process.env.SUPERMEMORY_CAPTURE_SYNC === 'true') {

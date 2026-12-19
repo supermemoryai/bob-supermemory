@@ -70,6 +70,7 @@ async function runCapture(job) {
       const session = readRawDelta(sessionId, {
         destination: `${baseUrl}\n${namespace}`,
         lastAssistantMessage: job.lastAssistantMessage,
+        untilMessageId: job.untilMessageId,
         captureSubagents: settings.captureSubagents,
         isKnownOpeningPrompt,
       });
