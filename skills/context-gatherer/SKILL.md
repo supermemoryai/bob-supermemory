@@ -1,9 +1,8 @@
 ---
 name: context-gatherer
 description: >-
-  Gather deep background from Supermemory before substantial work. Use when
-  starting significant work in a repo, resuming after time away, or when one
-  memory search cannot cover the needed history.
+  Gather background from Supermemory before a large task. Use when starting
+  substantial work, or when one search cannot cover the needed history.
 user-invocable: true
 ---
 

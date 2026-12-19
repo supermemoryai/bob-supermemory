@@ -329,6 +329,71 @@ describe('bob database capture source', () => {
     assert.equal(out.raw, '');
     assert.doesNotMatch(out.raw, /4321/);
   });
+
+  test('does not rewind the cursor when an older Stop snapshot runs late', async (t) => {
+    const home = makeTempDir(t, 'stale');
+    const db = writeBobDb(home, 'sess-stale', [
+      { id: 's1', role: 'user', content: 'First fact: cobalt.' },
+      { id: 's2', role: 'assistant', content: 'Noted cobalt.' },
+      { id: 's3', role: 'user', content: 'Second fact: pnpm.' },
+      { id: 's4', role: 'assistant', content: 'Noted pnpm.' },
+    ]);
+    const script = `
+      process.env.HOME = ${JSON.stringify(home)};
+      process.env.USERPROFILE = ${JSON.stringify(home)};
+      process.env.SUPERMEMORY_BOB_DB = ${JSON.stringify(db)};
+      const { readRawDelta } = require(${JSON.stringify(join(HOOKS_DIR, 'lib', 'session.js'))});
+      const later = readRawDelta('sess-stale', {
+        destination: 'test',
+        untilMessageId: 's4',
+      });
+      later.commit();
+      const earlier = readRawDelta('sess-stale', {
+        destination: 'test',
+        untilMessageId: 's2',
+      });
+      const again = readRawDelta('sess-stale', {
+        destination: 'test',
+        untilMessageId: 's4',
+      });
+      console.log(JSON.stringify({
+        later: later.raw,
+        earlier,
+        again,
+      }));
+    `;
+    const result = spawnSync('node', ['-e', script], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    const out = JSON.parse(result.stdout);
+    assert.match(out.later, /First fact: cobalt/);
+    assert.match(out.later, /Second fact: pnpm/);
+    assert.equal(out.earlier, null);
+    assert.equal(out.again, null);
+  });
+
+  test('does not read later turns when the Stop snapshot id is missing', async (t) => {
+    const home = makeTempDir(t, 'missing-bound');
+    const db = writeBobDb(home, 'sess-missing', [
+      { id: 'm1', role: 'user', content: 'Public follow-up.' },
+      { id: 'm2', role: 'assistant', content: 'Answered the follow-up.' },
+    ]);
+    const script = `
+      process.env.HOME = ${JSON.stringify(home)};
+      process.env.USERPROFILE = ${JSON.stringify(home)};
+      process.env.SUPERMEMORY_BOB_DB = ${JSON.stringify(db)};
+      const { readRawDelta } = require(${JSON.stringify(join(HOOKS_DIR, 'lib', 'session.js'))});
+      const delta = readRawDelta('sess-missing', {
+        destination: 'test',
+        untilMessageId: 'gone',
+        lastAssistantMessage: 'Answered the follow-up.',
+      });
+      console.log(JSON.stringify({ delta }));
+    `;
+    const result = spawnSync('node', ['-e', script], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    const out = JSON.parse(result.stdout);
+    assert.equal(out.delta, null);
+  });
 });
 
 describe('session scope', () => {
@@ -418,7 +483,12 @@ describe('recall-directive hook', () => {
     assert.match(context, /Chose Drizzle over Prisma/);
     assert.doesNotMatch(context, /irrelevant low-similarity hit/);
     assert.match(stub.requests[0].url, /^\/ns\/repo_example_project__/);
-    assert.equal(JSON.parse(stub.requests[0].body).searchMode, 'memories');
+    assert.deepEqual(
+      stub.requests
+        .map((request) => JSON.parse(request.body).searchMode)
+        .sort(),
+      ['hybrid', 'memories'],
+    );
   });
 
   test('falls back to hybrid search when extracted memories are empty', async (t) => {
@@ -458,8 +528,10 @@ describe('recall-directive hook', () => {
       /pnpm and deploys to Fly.io/,
     );
     assert.deepEqual(
-      stub.requests.map((request) => JSON.parse(request.body).searchMode),
-      ['memories', 'hybrid'],
+      stub.requests
+        .map((request) => JSON.parse(request.body).searchMode)
+        .sort(),
+      ['hybrid', 'memories'],
     );
   });
 
@@ -501,6 +573,132 @@ describe('recall-directive hook', () => {
     const context = JSON.parse(stdout).hookSpecificOutput.additionalContext;
     assert.match(context, /deploy mascot is cobalt-tryit/);
     assert.doesNotMatch(context, /<\|start\|>/);
+  });
+
+  test('keeps a newly saved hybrid fact even when older memories already match', async (t) => {
+    const { repo } = makeRepo(t);
+    const home = makeAuthedHome(t);
+    const stub = await startStubServer(t, (record, res) => {
+      const body = JSON.parse(record.body || '{}');
+      res.setHeader('Content-Type', 'application/json');
+      if (body.searchMode === 'hybrid') {
+        res.end(
+          JSON.stringify({
+            results: [
+              {
+                chunk: "bob-sm-tryit's deploy mascot token is amber-tryit-new.",
+                similarity: 0.8,
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      res.end(
+        JSON.stringify({
+          results: [
+            {
+              memory: "bob-sm-tryit's deploy mascot token is cobalt-tryit-old.",
+              similarity: 0.81,
+            },
+          ],
+        }),
+      );
+    });
+    const { code, stdout, stderr } = await runHook(
+      'recall-directive.js',
+      {
+        session_id: 's-hybrid-merge',
+        cwd: repo,
+        prompt: 'what is the deploy mascot for this repository',
+      },
+      { HOME: home, USERPROFILE: home, SUPERMEMORY_API_URL: stub.url },
+    );
+    assert.equal(code, 0, stderr);
+    const context = JSON.parse(stdout).hookSpecificOutput.additionalContext;
+    assert.match(context, /cobalt-tryit-old/);
+    assert.match(context, /amber-tryit-new/);
+  });
+
+  test('drops a failed session dump when a real memory already matched', async (t) => {
+    const { repo } = makeRepo(t);
+    const home = makeAuthedHome(t);
+    const stub = await startStubServer(t, (record, res) => {
+      const body = JSON.parse(record.body || '{}');
+      res.setHeader('Content-Type', 'application/json');
+      if (body.searchMode === 'hybrid') {
+        res.end(
+          JSON.stringify({
+            results: [
+              {
+                chunk:
+                  '<|start|>user<|message|>What is the token?<|end|><|start|>assistant<|message|>There is no deploy mascot token in this repository.<|end|>',
+                similarity: 0.86,
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      res.end(
+        JSON.stringify({
+          results: [
+            {
+              memory: "bob-sm-tryit's deploy mascot token is amber-tryit-new.",
+              similarity: 0.84,
+            },
+          ],
+        }),
+      );
+    });
+    const { code, stdout, stderr } = await runHook(
+      'recall-directive.js',
+      {
+        session_id: 's-hybrid-dump-filter',
+        cwd: repo,
+        prompt: 'what is the deploy mascot for this repository',
+      },
+      { HOME: home, USERPROFILE: home, SUPERMEMORY_API_URL: stub.url },
+    );
+    assert.equal(code, 0, stderr);
+    const context = JSON.parse(stdout).hookSpecificOutput.additionalContext;
+    assert.match(context, /amber-tryit-new/);
+    assert.doesNotMatch(context, /There is no deploy mascot token/);
+  });
+
+  test('drops a stored failed lookup when a real memory already matched', async (t) => {
+    const { repo } = makeRepo(t);
+    const home = makeAuthedHome(t);
+    const stub = await startStubServer(t, (_record, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(
+        JSON.stringify({
+          results: [
+            {
+              memory: "bob-sm-tryit's deploy mascot token is amber-tryit-new.",
+              similarity: 0.84,
+            },
+            {
+              memory: 'There is no deploy mascot token in this repository.',
+              similarity: 0.83,
+            },
+          ],
+        }),
+      );
+    });
+    const { code, stdout, stderr } = await runHook(
+      'recall-directive.js',
+      {
+        session_id: 's-failed-lookup',
+        cwd: repo,
+        prompt: 'what is the deploy mascot for this repository',
+      },
+      { HOME: home, USERPROFILE: home, SUPERMEMORY_API_URL: stub.url },
+    );
+    assert.equal(code, 0, stderr);
+    const context = JSON.parse(stdout).hookSpecificOutput.additionalContext;
+    assert.match(context, /amber-tryit-new/);
+    assert.doesNotMatch(context, /There is no deploy mascot token/);
   });
 });
 
@@ -560,6 +758,89 @@ describe('capture hook', () => {
     assert.match(stub.requests[0].url, /\/ns\/repo_example_project__/);
     assert.match(stub.requests[0].body, /Ship the Bob plugin this week/);
     assert.match(stub.requests[0].body, /<\|start\|>user<\|message\|>/);
+  });
+
+  test('clears the recent-query cache after a successful save', async (t) => {
+    const { repo, home } = makeRepo(t);
+    mkdirSync(join(home, '.supermemory-bob'), { recursive: true });
+    writeFileSync(
+      join(home, '.supermemory-bob', 'credentials.json'),
+      JSON.stringify({ apiKey: 'sm_test_key_0123456789abcdef' }),
+    );
+    writeFileSync(
+      join(home, '.supermemory-bob', 'recall-cache.json'),
+      JSON.stringify([
+        {
+          key: 'stale',
+          session: 'other',
+          at: Date.now(),
+          results: [{ memory: 'old fact' }],
+        },
+      ]),
+    );
+    const db = writeBobDb(home, 'sess-cache', [
+      { id: 'k1', role: 'user', content: 'Remember we use pnpm.' },
+      { id: 'k2', role: 'assistant', content: 'Noted: pnpm.' },
+    ]);
+    const stub = await startStubServer(t, (_record, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ id: 'doc_bob', status: 'queued' }));
+    });
+    const { code, stderr } = await runHook(
+      'capture.js',
+      {
+        session_id: 'sess-cache',
+        cwd: repo,
+        hook_event_name: 'Stop',
+        last_assistant_message: 'Noted: pnpm.',
+      },
+      {
+        HOME: home,
+        USERPROFILE: home,
+        SUPERMEMORY_API_URL: stub.url,
+        SUPERMEMORY_BOB_DB: db,
+        SUPERMEMORY_CAPTURE_SYNC: 'true',
+      },
+    );
+    assert.equal(code, 0, stderr);
+    assert.equal(
+      require('node:fs').existsSync(
+        join(home, '.supermemory-bob', 'recall-cache.json'),
+      ),
+      false,
+    );
+  });
+
+  test('skips capture when the Stop snapshot cannot be read', async (t) => {
+    const { repo, home } = makeRepo(t);
+    mkdirSync(join(home, '.supermemory-bob'), { recursive: true });
+    writeFileSync(
+      join(home, '.supermemory-bob', 'credentials.json'),
+      JSON.stringify({ apiKey: 'sm_test_key_0123456789abcdef' }),
+    );
+    const stub = await startStubServer(t, (_record, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ id: 'doc_bob', status: 'queued' }));
+    });
+    const { code, stdout, stderr } = await runHook(
+      'capture.js',
+      {
+        session_id: 'sess-missing-db',
+        cwd: repo,
+        hook_event_name: 'Stop',
+        last_assistant_message: 'Should not upload.',
+      },
+      {
+        HOME: home,
+        USERPROFILE: home,
+        SUPERMEMORY_API_URL: stub.url,
+        SUPERMEMORY_BOB_DB: join(home, 'missing-bob.db'),
+        SUPERMEMORY_CAPTURE_SYNC: 'true',
+      },
+    );
+    assert.equal(code, 0, stderr);
+    assert.equal(JSON.parse(stdout).continue, true);
+    assert.equal(stub.requests.length, 0);
   });
 });
 

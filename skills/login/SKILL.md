@@ -1,9 +1,8 @@
 ---
 name: login
 description: >-
-  Connect Supermemory to IBM Bob through a browser sign-in. Use when the user
-  asks to sign in or reconnect Supermemory, or after a status check shows it is
-  not connected.
+  Sign in to Supermemory. Use when the user asks to connect or reconnect, or
+  after a status check shows it is not connected.
 user-invocable: true
 disable-model-invocation: true
 ---

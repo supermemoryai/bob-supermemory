@@ -49,20 +49,40 @@ function toEntry(message) {
 
 function boundMessages(sessionId, untilMessageId) {
   const messages = readMessages(sessionId);
-  if (!untilMessageId) return messages;
+  if (!untilMessageId)
+    return { messages, allMessages: messages, missing: false };
   const idx = messages.findIndex((message) => message.id === untilMessageId);
-  return idx === -1 ? messages : messages.slice(0, idx + 1);
+  if (idx === -1) return { messages: [], allMessages: messages, missing: true };
+  return {
+    messages: messages.slice(0, idx + 1),
+    allMessages: messages,
+    missing: false,
+  };
 }
 
 function readRawDelta(sessionId, options = {}) {
   const destination = options.destination || '';
-  const messages = boundMessages(sessionId, options.untilMessageId);
+  const bound = boundMessages(sessionId, options.untilMessageId);
+  // A missing snapshot id must not fall back to later turns. That is the
+  // delayed-reply race: a private reply can ride out on a later public prompt.
+  if (options.untilMessageId && bound.missing) return null;
+  const messages = bound.messages;
   const cursor = readCursor(sessionId, destination);
   let start = 0;
   if (cursor.lastId) {
     const idx = messages.findIndex((message) => message.id === cursor.lastId);
-    start = idx === -1 ? 0 : idx + 1;
-    if (idx === -1) cursor.generation = (cursor.generation || 0) + 1;
+    if (idx === -1) {
+      const later = bound.allMessages.findIndex(
+        (message) => message.id === cursor.lastId,
+      );
+      // The saved cursor is past this job's Stop snapshot. A later worker
+      // already committed. Do not rewind and resend the session prefix.
+      if (later !== -1) return null;
+      start = 0;
+      cursor.generation = (cursor.generation || 0) + 1;
+    } else {
+      start = idx + 1;
+    }
   }
 
   const kept = [];

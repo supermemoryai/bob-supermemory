@@ -1,14 +1,6 @@
 #!/usr/bin/env node
 import { spawnSync } from 'node:child_process';
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +8,14 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pluginDest = join(homedir(), '.bob', 'plugins', 'supermemory');
 const commandsDest = join(homedir(), '.bob', 'commands');
+const skillsDest = join(homedir(), '.bob', 'skills');
+const LEGACY_COMMANDS = [
+  'supermemory-status',
+  'supermemory-login',
+  'supermemory-logout',
+  'supermemory-index',
+  'supermemory-allow-scope',
+];
 const args = new Set(process.argv.slice(2));
 
 function fail(message) {
@@ -48,25 +48,7 @@ function copyPlugin() {
   });
 }
 
-function installCommands() {
-  mkdirSync(commandsDest, { recursive: true });
-  const srcDir = join(root, 'commands');
-  for (const name of readdirSync(srcDir)) {
-    if (!name.endsWith('.md')) continue;
-    const destName = name.startsWith('supermemory-')
-      ? name
-      : `supermemory-${name}`;
-    let body = readFileSync(join(srcDir, name), 'utf8');
-    body = body.replaceAll(
-      'node "$HOME/.bob/plugins/supermemory/hooks/which-root.js"',
-      `node "${join(pluginDest, 'hooks', 'which-root.js')}"`,
-    );
-    writeFileSync(join(commandsDest, destName), body);
-  }
-}
-
-if (args.has('--uninstall')) {
-  rmSync(pluginDest, { recursive: true, force: true });
+function removeLegacyCommands() {
   if (existsSync(commandsDest)) {
     for (const name of readdirSync(commandsDest)) {
       if (name.startsWith('supermemory-') && name.endsWith('.md')) {
@@ -74,7 +56,17 @@ if (args.has('--uninstall')) {
       }
     }
   }
-  console.log('Removed the IBM Bob Supermemory plugin and its slash commands.');
+  // Bob Shell 2.1 copies ~/.bob/commands/*.md into ~/.bob/skills/<name>/.
+  // Those copies hide the plugin skills and do not appear in the / menu.
+  for (const name of LEGACY_COMMANDS) {
+    rmSync(join(skillsDest, name), { recursive: true, force: true });
+  }
+}
+
+if (args.has('--uninstall')) {
+  rmSync(pluginDest, { recursive: true, force: true });
+  removeLegacyCommands();
+  console.log('Removed the IBM Bob Supermemory plugin.');
   process.exit(0);
 }
 
@@ -95,22 +87,22 @@ if (!commandExists('bob')) {
 }
 
 copyPlugin();
-installCommands();
+removeLegacyCommands();
 
 console.log(`Installed Supermemory to ${pluginDest}`);
 console.log('');
 console.log('Try it:');
 console.log('  1. cd to your project');
 console.log('  2. bob chat');
-console.log('  3. If Bob asks, trust the folder');
+console.log('  3. If Bob asks, choose Trust folder');
+console.log('  4. Finish the Supermemory browser sign-in if it opens');
+console.log('  5. Tell Bob a project fact, then type /clear and ask for it');
+console.log('  6. Type $supermemory:status to confirm the connection');
 console.log(
-  '  4. Tell Bob a project fact, then start a new session and ask for it',
+  '  7. If Bob asks to use a skill or run a command, choose Approve Once',
 );
-console.log('  5. Type /supermemory-status to confirm the connection');
 console.log('');
 console.log(
-  'Slash commands: /supermemory-status  /supermemory-login  /supermemory-logout  /supermemory-index  /supermemory-allow-scope',
+  'Skills: $supermemory:status  $supermemory:login  $supermemory:logout  $supermemory:index  $supermemory:allow-scope  $supermemory:context-gatherer',
 );
-console.log(
-  'Skills: $supermemory:status  $supermemory:index  $supermemory:context-gatherer',
-);
+console.log('Type $ in Bob, then supermemory, to pick a skill.');

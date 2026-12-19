@@ -2,6 +2,7 @@
 const readline = require('node:readline');
 const { getContainerTag } = require('./lib/container-tag');
 const { settleAuth } = require('./lib/auth');
+const { clearRecallCache } = require('./lib/dedupe');
 const { getAuthToken, getConfig, getMcpUrl } = require('./lib/settings');
 
 for (const [name, value] of Object.entries(process.env)) {
@@ -234,6 +235,15 @@ async function main() {
         }
         injectRepoContainerTag(message, repoContainerTag);
         await forward(message, apiKey);
+        const toolName = message?.params?.name;
+        if (
+          message.method === 'tools/call' &&
+          (toolName === 'add_memory' ||
+            toolName === 'save-memory' ||
+            toolName === 'forget_memory')
+        ) {
+          clearRecallCache();
+        }
       } catch (err) {
         if (err.code === 'AUTH_REQUIRED') {
           sessionId = null;

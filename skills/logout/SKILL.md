@@ -1,8 +1,8 @@
 ---
 name: logout
 description: >-
-  Sign Supermemory out of IBM Bob and pause automatic login. Use only when the
-  user explicitly asks to sign out or disconnect Supermemory.
+  Sign out of Supermemory. Use only when the user asks to sign out or
+  disconnect.
 user-invocable: true
 disable-model-invocation: true
 ---

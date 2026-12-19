@@ -8,13 +8,22 @@ const { getSkipReason } = require('./lib/session-scope');
 const { loadSettings, debugLog } = require('./lib/settings');
 const { readStdin, writeOutput } = require('./lib/stdin');
 
+function sleepMs(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 function snapshotUntilMessageId(sessionId) {
-  try {
-    const messages = readMessages(sessionId);
-    return messages.at(-1)?.id || null;
-  } catch {
-    return null;
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    try {
+      const messages = readMessages(sessionId);
+      const id = messages.at(-1)?.id;
+      if (id) return id;
+    } catch {
+      // bob.db can be busy while Bob writes the turn that just ended.
+    }
+    sleepMs(25);
   }
+  return null;
 }
 
 const PENDING_DIR = path.join(os.homedir(), '.supermemory-bob', 'pending');
@@ -36,11 +45,19 @@ async function main() {
       return;
     }
 
+    const untilMessageId = snapshotUntilMessageId(input.session_id);
+    // Without a Stop-time bound, a delayed worker can upload a later turn.
+    if (!untilMessageId) {
+      debugLog(settings, 'Capture skipped; Stop snapshot failed');
+      writeOutput({ continue: true });
+      return;
+    }
+
     const job = {
       sessionId: input.session_id,
       cwd: input.cwd || process.cwd(),
       lastAssistantMessage: input.last_assistant_message || null,
-      untilMessageId: snapshotUntilMessageId(input.session_id),
+      untilMessageId,
     };
 
     if (process.env.SUPERMEMORY_CAPTURE_SYNC === 'true') {

@@ -1,8 +1,8 @@
 ---
 name: allow-scope
 description: >-
-  Allow the memory space this repo's Supermemory config asks for. Use only when
-  the user explicitly asks to allow that space.
+  Allow the extra memory space this repo's config asks for. Use only when the
+  user asks to allow that space.
 user-invocable: true
 disable-model-invocation: true
 ---

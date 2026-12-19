@@ -25,7 +25,7 @@ function openDb() {
   if (!fs.existsSync(file)) {
     throw new Error(`IBM Bob database not found at ${file}`);
   }
-  return new DatabaseSync(file, { readOnly: true });
+  return new DatabaseSync(file, { readOnly: true, timeout: 2000 });
 }
 
 function parseData(raw) {

@@ -154,7 +154,7 @@ async function main() {
     const pendingScopes = getPendingScopes(cwd);
     if (pendingScopes.length > 0) {
       repoConfigNotices.push(
-        `${MARK} this repo's config asks to use the memory space ${pendingScopes.join(', ')}, which isn't this repo's own, so it's off. Run /supermemory-allow-scope to allow it`,
+        `${MARK} this repo's config asks to use the memory space ${pendingScopes.join(', ')}, which isn't this repo's own, so it's off. Run $supermemory:allow-scope to allow it`,
       );
     }
     const projectName = getProjectName(cwd);
@@ -175,7 +175,7 @@ async function main() {
         });
         output(
           `<supermemory-status>
-Supermemory is signed out. To reconnect, run /supermemory-login.
+Supermemory is signed out. To reconnect, type $supermemory:login.
 Or set the SUPERMEMORY_API_KEY environment variable.
 </supermemory-status>`,
           [`${MARK} signed out; run login to reconnect`],
@@ -215,8 +215,8 @@ Supermemory at ${getBaseUrl(cwd, projectConfig)} needs an API key. Set SUPERMEMO
         });
         output(
           `<supermemory-status>
-${authErr.message === 'AUTH_PENDING' ? 'Finish connecting Supermemory in the browser window. Memory turns on from your next message.' : 'Authentication failed. Run /supermemory-login to retry.'}
-If the browser did not open, run /supermemory-login.
+${authErr.message === 'AUTH_PENDING' ? 'Finish connecting Supermemory in the browser window. Memory turns on from your next message.' : 'Authentication failed. Type $supermemory:login to retry.'}
+If the browser did not open, type $supermemory:login.
 Or set the SUPERMEMORY_API_KEY environment variable.
 </supermemory-status>`,
           [captureFailureNotice()?.systemMessage],
@@ -232,10 +232,20 @@ Or set the SUPERMEMORY_API_KEY environment variable.
     try {
       profileResult = await getProfile(baseUrl, apiKey, namespace);
     } catch (err) {
-      apiError = getUserFriendlyError(err);
-      debugLog(settings, 'Profile fetch failed', {
-        error: getUserFriendlyError(err),
-      });
+      const status = err?.status ?? err?.statusCode;
+      if (status === 429) {
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        try {
+          profileResult = await getProfile(baseUrl, apiKey, namespace);
+        } catch (retryErr) {
+          apiError = getUserFriendlyError(retryErr);
+        }
+      } else {
+        apiError = getUserFriendlyError(err);
+      }
+      if (apiError) {
+        debugLog(settings, 'Profile fetch failed', { error: apiError });
+      }
     }
 
     const context = formatContext(
@@ -275,7 +285,8 @@ Or set the SUPERMEMORY_API_KEY environment variable.
         (context ||
           (apiError
             ? `<supermemory-context>
-Memory could not be loaded this session — do not assume this project has no memories.
+Memory could not be loaded this session. Do not assume this project has no memories.
+If the user asks about an earlier decision or fact, call the supermemory search_memory tool before saying it is missing.
 </supermemory-context>`
             : `<supermemory-context>
 No previous memories found for this project (container: ${namespace}).

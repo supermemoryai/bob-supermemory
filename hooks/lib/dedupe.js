@@ -86,12 +86,14 @@ function cachedRecall(scope, query, sessionId) {
     (item) =>
       item.key === key &&
       item.session !== session &&
-      Array.isArray(item.results),
+      Array.isArray(item.results) &&
+      item.results.length > 0,
   );
   return hit ? hit.results : null;
 }
 
 function cacheRecall(scope, query, sessionId, results) {
+  if (!Array.isArray(results) || results.length === 0) return;
   const key = hashKey(scope, normalize(query));
   const list = readIndex(RECALL_CACHE_FILE, RECALL_WINDOW_MS).filter(
     (item) => item.key !== key,
@@ -105,11 +107,18 @@ function cacheRecall(scope, query, sessionId, results) {
   writeIndex(RECALL_CACHE_FILE, list, MAX_RECALL_CACHE);
 }
 
+function clearRecallCache() {
+  try {
+    fs.rmSync(RECALL_CACHE_FILE, { force: true });
+  } catch {}
+}
+
 module.exports = {
   hasOpeningPrompt,
   rememberOpeningPrompt,
   cachedRecall,
   cacheRecall,
+  clearRecallCache,
   OPENING_PROMPTS_FILE,
   RECALL_CACHE_FILE,
 };

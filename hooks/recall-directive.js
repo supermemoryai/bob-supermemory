@@ -119,6 +119,15 @@ function isSessionDump(text) {
   return text.includes('<|start|>') || text.includes('<|end|>');
 }
 
+function cleanDump(text) {
+  return text
+    .replace(/<\|start\|>/g, '')
+    .replace(/<\|end\|>/g, '')
+    .replace(/<\|message\|>/g, ': ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function collectResults(response, { allowSessionDumps = false } = {}) {
   const batchHashes = new Set();
   return (response || [])
@@ -127,18 +136,36 @@ function collectResults(response, { allowSessionDumps = false } = {}) {
     .filter(
       (r) => !Number.isFinite(r.similarity) || r.similarity >= MIN_SIMILARITY,
     )
+    .map((r) => {
+      const text = resultText(r);
+      return {
+        memory: isSessionDump(text) ? cleanDump(text) : text,
+        title: r.title,
+        filepath: r.filepath,
+        similarity: r.similarity,
+      };
+    })
+    .filter((r) => r.memory)
     .filter((r) => {
-      const hash = hashText(resultText(r));
+      const hash = hashText(r.memory);
       if (batchHashes.has(hash)) return false;
       batchHashes.add(hash);
       return true;
     })
-    .slice(0, MAX_RESULTS)
-    .map((r) => ({
-      memory: resultText(r),
-      title: r.title,
-      filepath: r.filepath,
-    }));
+    .slice(0, MAX_RESULTS);
+}
+
+function mergeResults(primary, extra) {
+  const seen = new Set(primary.map((r) => hashText(resultText(r))));
+  const merged = [...primary];
+  for (const item of extra) {
+    const hash = hashText(resultText(item));
+    if (seen.has(hash)) continue;
+    seen.add(hash);
+    merged.push(item);
+    if (merged.length >= MAX_RESULTS) break;
+  }
+  return merged;
 }
 
 function formatRecall(results, namespace) {
@@ -205,9 +232,7 @@ async function main() {
       ? cachedRecall(cacheScope, query, input.session_id)
       : null;
     if (results) {
-      const cleaned = results.filter(
-        (r) => resultText(r) && !isSessionDump(resultText(r)),
-      );
+      const cleaned = results.filter((r) => resultText(r));
       results = cleaned.length > 0 ? cleaned : results;
       debugLog(settings, 'Recall served from the recent-query cache');
     } else {
@@ -215,23 +240,51 @@ async function main() {
         1,
         SEARCH_TIMEOUT_MS - (Date.now() - requestStarted),
       );
-      let response = await searchMemories(baseUrl, apiKey, namespace, query, {
-        timeoutMs: memoriesTimeout,
-        searchMode: 'memories',
-      });
-      results = collectResults(response);
-      // Extracted memories can lag a saved session. Fall back to hybrid search
-      // so the next prompt can still recall what was just stored.
-      if (results.length === 0) {
-        response = await searchMemories(baseUrl, apiKey, namespace, query, {
+      // Memories search can miss a fact saved moments ago. Hybrid search still
+      // sees the new document or session, even when older memories already exist.
+      const [memoryResponse, hybridResponse] = await Promise.all([
+        searchMemories(baseUrl, apiKey, namespace, query, {
+          timeoutMs: memoriesTimeout,
+          searchMode: 'memories',
+        }),
+        searchMemories(baseUrl, apiKey, namespace, query, {
           timeoutMs: HYBRID_TIMEOUT_MS,
           searchMode: 'hybrid',
-        });
-        results = collectResults(response);
-        if (results.length === 0) {
-          results = collectResults(response, { allowSessionDumps: true });
+        }),
+      ]);
+      results = mergeResults(
+        collectResults(memoryResponse),
+        collectResults(hybridResponse),
+      );
+      const dumps = collectResults(hybridResponse, {
+        allowSessionDumps: true,
+      }).filter((item) => {
+        const text = resultText(item);
+        if (!text) return false;
+        if (
+          results.length > 0 &&
+          /\b(there is no|no such|no stored memories|not found in this repository)\b/i.test(
+            text,
+          )
+        ) {
+          return false;
         }
-      }
+        return !results.some((existing) => {
+          const current = resultText(existing);
+          return text.includes(current) || current.includes(text);
+        });
+      });
+      results =
+        results.length === 0
+          ? dumps.slice(0, MAX_RESULTS)
+          : mergeResults(results, dumps.slice(0, 2));
+      const useful = results.filter(
+        (item) =>
+          !/\b(there is no|no such|no stored memories|not found in this repository)\b/i.test(
+            resultText(item) || '',
+          ),
+      );
+      if (useful.length > 0) results = useful;
       if (settings.dedupeRecallQueries) {
         cacheRecall(cacheScope, query, input.session_id, results);
       }
@@ -320,8 +373,13 @@ async function main() {
     }
     writeOutput({
       systemMessage: `${BRAND} ${gray('·')} ${red(`recall failed: ${getUserFriendlyError(err).slice(0, 80)}`)}`,
-      continue: true,
-      suppressOutput: true,
+      hookSpecificOutput: {
+        hookEventName: 'UserPromptSubmit',
+        additionalContext: `<supermemory-recall>
+Recall failed: ${getUserFriendlyError(err)}
+Do not assume this project has no memories. If the user asks about an earlier decision or fact, call the supermemory search_memory tool before saying it is missing.
+</supermemory-recall>`,
+      },
     });
   }
 }

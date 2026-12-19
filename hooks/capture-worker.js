@@ -1,6 +1,10 @@
 const fs = require('node:fs');
 const { AGENT_SUPPORTING_CONTEXT, client } = require('./lib/api');
-const { hasOpeningPrompt, rememberOpeningPrompt } = require('./lib/dedupe');
+const {
+  clearRecallCache,
+  hasOpeningPrompt,
+  rememberOpeningPrompt,
+} = require('./lib/dedupe');
 const { redactSecrets } = require('./vendor/core.cjs');
 const { readRawDelta, withSessionLock } = require('./lib/session');
 const { formatSession } = require('./lib/session-format');
@@ -35,6 +39,10 @@ async function runCapture(job) {
   const settings = loadSettings();
   const sessionId = job.sessionId;
   const cwd = job.cwd || process.cwd();
+  if (!job.untilMessageId) {
+    debugLog(settings, 'Capture skipped; job has no Stop snapshot');
+    return;
+  }
   const projectConfig = loadProjectConfig(cwd);
 
   let apiKey;
@@ -110,6 +118,7 @@ async function runCapture(job) {
         Math.max(0, deadline - Date.now()),
       );
       session.commit();
+      clearRecallCache();
       if (
         isKnownOpeningPrompt &&
         session.opening &&

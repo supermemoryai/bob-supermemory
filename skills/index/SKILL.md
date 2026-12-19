@@ -1,9 +1,8 @@
 ---
 name: index
 description: >-
-  Index this codebase into Supermemory: architecture, conventions, and how to
-  run. Use when the user asks to index the repo or save project structure to
-  memory.
+  Save this repo's architecture and conventions to Supermemory. Use when the
+  user asks to index the repo.
 user-invocable: true
 ---
 

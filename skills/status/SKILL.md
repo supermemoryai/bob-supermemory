@@ -1,9 +1,8 @@
 ---
 name: status
 description: >-
-  Check whether Supermemory is connected: sign-in state, this project's memory
-  space, and API reachability. Use when the user asks about Supermemory status
-  or memory seems not to work.
+  Show whether Supermemory is connected. Use when the user asks about
+  Supermemory status or memory seems not to work.
 user-invocable: true
 ---
 
@@ -29,4 +28,4 @@ Report the user's Supermemory status.
 
 If no key was found, a new session opens browser login automatically, or the user can set `SUPERMEMORY_API_KEY`. If they logged out, they reconnect with `node "$ROOT/hooks/lib/auth.js" login`.
 
-If the probe returns `pendingScopes`, those spaces stay off until the user runs the allow-scope skill or `/supermemory-allow-scope`.
+If the probe returns `pendingScopes`, those spaces stay off until the user runs `$supermemory:allow-scope`.
