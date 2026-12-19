@@ -1,0 +1,493 @@
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { describe, test } from 'node:test';
+
+const require = createRequire(import.meta.url);
+const ROOT = join(process.cwd());
+const HOOKS_DIR = join(ROOT, 'hooks');
+const { scanOptions } = require('../hooks/lib/session-scope.js');
+const { contentText } = require('../hooks/lib/bob-db.js');
+const { formatSession } = require('../hooks/lib/session-format.js');
+const { envWithoutPlaceholders } = require('../hooks/lib/settings.js');
+
+function makeTempDir(t, prefix) {
+  const root = join(
+    tmpdir(),
+    `bob-sm-${prefix}-${Date.now()}-${Math.random()}`,
+  );
+  mkdirSync(root, { recursive: true });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+
+function makeRepo(t, name = 'Example Project') {
+  const root = makeTempDir(t, 'repo');
+  const repo = join(root, name);
+  const home = join(root, 'home');
+  mkdirSync(repo, { recursive: true });
+  mkdirSync(home, { recursive: true });
+  const git = (args) => {
+    const result = spawnSync('git', args, { cwd: repo, encoding: 'utf-8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git(['init']);
+  git(['config', 'user.email', 'test@example.com']);
+  git(['config', 'user.name', 'Test User']);
+  git(['remote', 'add', 'origin', 'git@github.com:acme/Example.Project.git']);
+  writeFileSync(join(repo, 'README.md'), '# example\n');
+  return { repo, git, home };
+}
+
+function writeBobDb(home, sessionId, messages, taskType = 'normal') {
+  const dir = join(home, '.bob', 'db');
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, 'bob.db');
+  const db = new DatabaseSync(file);
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS tasks (
+      id TEXT PRIMARY KEY,
+      parent_id TEXT,
+      title TEXT,
+      status TEXT,
+      directory TEXT,
+      task_type TEXT
+    );
+    CREATE TABLE IF NOT EXISTS messages (
+      id TEXT PRIMARY KEY,
+      task_id TEXT,
+      role TEXT,
+      data TEXT,
+      created_at INTEGER
+    );
+  `);
+  db.prepare(
+    'INSERT OR REPLACE INTO tasks (id, parent_id, title, status, directory, task_type) VALUES (?, NULL, ?, ?, ?, ?)',
+  ).run(sessionId, 'test', 'active', '/tmp', taskType);
+  const insert = db.prepare(
+    'INSERT INTO messages (id, task_id, role, data, created_at) VALUES (?, ?, ?, ?, ?)',
+  );
+  messages.forEach((message, index) => {
+    insert.run(
+      message.id,
+      sessionId,
+      message.role,
+      JSON.stringify({
+        role: message.role,
+        content: message.content,
+        id: message.id,
+      }),
+      index + 1,
+    );
+  });
+  db.close();
+  return file;
+}
+
+function runHook(name, input, env = {}) {
+  return new Promise((resolve, reject) => {
+    const childEnv = { ...process.env, ...env };
+    if (!Object.hasOwn(env, 'SUPERMEMORY_CAPTURE_HEADLESS')) {
+      delete childEnv.SUPERMEMORY_CAPTURE_HEADLESS;
+    }
+    const child = spawn('node', [join(HOOKS_DIR, name)], {
+      env: childEnv,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk;
+    });
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
+    child.stdin.end(JSON.stringify(input));
+  });
+}
+
+function startStubServer(t, handler) {
+  return new Promise((resolve) => {
+    const requests = [];
+    const server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => {
+        body += chunk;
+      });
+      req.on('end', () => {
+        const record = {
+          method: req.method,
+          url: req.url,
+          headers: req.headers,
+          body,
+        };
+        requests.push(record);
+        handler(record, res);
+      });
+    });
+    server.listen(0, '127.0.0.1', () => {
+      t.after(() => server.close());
+      resolve({ url: `http://127.0.0.1:${server.address().port}`, requests });
+    });
+  });
+}
+
+function makeAuthedHome(t, apiKey = 'sm_test_key_0123456789abcdef') {
+  const home = makeTempDir(t, 'home');
+  mkdirSync(join(home, '.supermemory-bob'), { recursive: true });
+  writeFileSync(
+    join(home, '.supermemory-bob', 'credentials.json'),
+    JSON.stringify({ apiKey }),
+  );
+  return home;
+}
+
+describe('plugin manifests', () => {
+  test('plugin.json has the fields Bob requires', () => {
+    const manifest = JSON.parse(
+      readFileSync(join(ROOT, 'plugin.json'), 'utf8'),
+    );
+    assert.equal(manifest.name, 'supermemory');
+    assert.equal(typeof manifest.version, 'string');
+  });
+
+  test('hooks.json registers the four Claude-parity events', () => {
+    const hooks = JSON.parse(
+      readFileSync(join(ROOT, 'hooks', 'hooks.json'), 'utf8'),
+    );
+    for (const event of [
+      'SessionStart',
+      'UserPromptSubmit',
+      'PreToolUse',
+      'Stop',
+    ]) {
+      assert.ok(hooks.hooks[event], event);
+      assert.match(hooks.hooks[event][0].hooks[0].command, /\$\{PLUGIN_ROOT\}/);
+    }
+  });
+
+  test('skills use Bob folder names and required frontmatter', () => {
+    for (const name of [
+      'index',
+      'status',
+      'allow-scope',
+      'login',
+      'logout',
+      'context-gatherer',
+    ]) {
+      const text = readFileSync(join(ROOT, 'skills', name, 'SKILL.md'), 'utf8');
+      assert.match(text, new RegExp(`name: ${name}`));
+      assert.match(text, /description:/);
+    }
+  });
+});
+
+describe('bob database capture source', () => {
+  test('reads string and block message content', () => {
+    assert.equal(contentText({ content: 'hello' }), 'hello');
+    assert.equal(
+      contentText({
+        content: [
+          { type: 'text', text: 'a' },
+          { type: 'text', text: 'b' },
+        ],
+      }),
+      'a\nb',
+    );
+  });
+
+  test('builds a capture delta from sqlite rows and skips system', async (t) => {
+    const home = makeTempDir(t, 'db');
+    const db = writeBobDb(home, 'sess1', [
+      { id: 'm0', role: 'system', content: 'You are Bob' },
+      { id: 'm1', role: 'user', content: 'Remember we chose Drizzle.' },
+      { id: 'm2', role: 'assistant', content: 'Noted: Drizzle.' },
+    ]);
+    const script = `
+      process.env.HOME = ${JSON.stringify(home)};
+      process.env.USERPROFILE = ${JSON.stringify(home)};
+      process.env.SUPERMEMORY_BOB_DB = ${JSON.stringify(db)};
+      const { readRawDelta } = require(${JSON.stringify(join(HOOKS_DIR, 'lib', 'session.js'))});
+      const delta = readRawDelta('sess1', { destination: 'test' });
+      console.log(JSON.stringify({ raw: delta.raw, offset: delta.offset }));
+    `;
+    const result = spawnSync('node', ['-e', script], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    const out = JSON.parse(result.stdout);
+    assert.match(out.raw, /Remember we chose Drizzle/);
+    assert.match(out.raw, /Noted: Drizzle/);
+    assert.doesNotMatch(out.raw, /You are Bob/);
+    assert.equal(out.offset, 3);
+  });
+});
+
+describe('session scope', () => {
+  test('scanOptions stops at the first prompt word', () => {
+    assert.deepEqual(
+      scanOptions(['/path/bob.js', 'run', '--max-turns', '1', 'hello'], false),
+      ['run', '--max-turns'],
+    );
+  });
+
+  test('headless bob run skips hooks until opted in', async (t) => {
+    const { repo, home } = makeRepo(t);
+    mkdirSync(join(home, '.supermemory-bob'), { recursive: true });
+    writeFileSync(
+      join(home, '.supermemory-bob', 'credentials.json'),
+      JSON.stringify({ apiKey: 'sm_test_key_0123456789abcdef' }),
+    );
+    const stub = await startStubServer(t, (_record, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(
+        JSON.stringify({ profile: { static: ['Uses Bun'], dynamic: [] } }),
+      );
+    });
+    const skipped = await runHook(
+      'session-start.js',
+      { session_id: 's-headless', cwd: repo, hook_event_name: 'SessionStart' },
+      {
+        HOME: home,
+        USERPROFILE: home,
+        SUPERMEMORY_API_URL: stub.url,
+        BOB_HEADLESS: '1',
+      },
+    );
+    assert.equal(skipped.code, 0, skipped.stderr);
+    assert.equal(JSON.parse(skipped.stdout).suppressOutput, true);
+    assert.equal(stub.requests.length, 0);
+
+    const allowed = await runHook(
+      'session-start.js',
+      {
+        session_id: 's-headless-on',
+        cwd: repo,
+        hook_event_name: 'SessionStart',
+      },
+      {
+        HOME: home,
+        USERPROFILE: home,
+        SUPERMEMORY_API_URL: stub.url,
+        BOB_HEADLESS: '1',
+        SUPERMEMORY_CAPTURE_HEADLESS: 'true',
+      },
+    );
+    assert.equal(allowed.code, 0, allowed.stderr);
+    const output = JSON.parse(allowed.stdout);
+    assert.match(output.hookSpecificOutput.additionalContext, /Uses Bun/);
+  });
+});
+
+describe('recall-directive hook', () => {
+  test('searches with the prompt and injects the top matches', async (t) => {
+    const { repo } = makeRepo(t);
+    const home = makeAuthedHome(t);
+    const stub = await startStubServer(t, (_record, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(
+        JSON.stringify({
+          results: [
+            { memory: 'Chose Drizzle over Prisma', similarity: 0.82 },
+            { memory: 'irrelevant low-similarity hit', similarity: 0.2 },
+          ],
+        }),
+      );
+    });
+    const { code, stdout, stderr } = await runHook(
+      'recall-directive.js',
+      {
+        session_id: 's1',
+        cwd: repo,
+        prompt: 'continue the database work from before',
+      },
+      { HOME: home, USERPROFILE: home, SUPERMEMORY_API_URL: stub.url },
+    );
+    assert.equal(code, 0, stderr);
+    const output = JSON.parse(stdout);
+    const context = output.hookSpecificOutput.additionalContext;
+    assert.equal(output.hookSpecificOutput.hookEventName, 'UserPromptSubmit');
+    assert.match(context, /Chose Drizzle over Prisma/);
+    assert.doesNotMatch(context, /irrelevant low-similarity hit/);
+    assert.match(stub.requests[0].url, /^\/ns\/repo_example_project__/);
+  });
+});
+
+describe('recall-approve hook', () => {
+  test('observes Bob plugin MCP tool names', async (t) => {
+    const home = makeTempDir(t, 'approve');
+    const { stdout } = await runHook(
+      'recall-approve.js',
+      {
+        session_id: 's1',
+        tool_name: 'mcp__ab1_supermemory__search_memory',
+        tool_input: { query: 'auth flow decisions' },
+      },
+      { HOME: home, USERPROFILE: home },
+    );
+    const output = JSON.parse(stdout);
+    assert.equal(output.continue, true);
+    assert.match(output.systemMessage, /auth flow decisions/);
+  });
+});
+
+describe('capture hook', () => {
+  test('saves sqlite conversation turns to the repo container', async (t) => {
+    const { repo, home } = makeRepo(t);
+    mkdirSync(join(home, '.supermemory-bob'), { recursive: true });
+    writeFileSync(
+      join(home, '.supermemory-bob', 'credentials.json'),
+      JSON.stringify({ apiKey: 'sm_test_key_0123456789abcdef' }),
+    );
+    const db = writeBobDb(home, 'sess-cap', [
+      { id: 'c1', role: 'user', content: 'Ship the Bob plugin this week.' },
+      { id: 'c2', role: 'assistant', content: 'Queued the Bob plugin work.' },
+    ]);
+    const stub = await startStubServer(t, (_record, res) => {
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ id: 'doc_bob', status: 'queued' }));
+    });
+    const { code, stdout, stderr } = await runHook(
+      'capture.js',
+      {
+        session_id: 'sess-cap',
+        cwd: repo,
+        hook_event_name: 'Stop',
+        last_assistant_message: 'Queued the Bob plugin work.',
+      },
+      {
+        HOME: home,
+        USERPROFILE: home,
+        SUPERMEMORY_API_URL: stub.url,
+        SUPERMEMORY_BOB_DB: db,
+        SUPERMEMORY_CAPTURE_SYNC: 'true',
+      },
+    );
+    assert.equal(code, 0, stderr);
+    assert.equal(JSON.parse(stdout).continue, true);
+    assert.equal(stub.requests.length, 1);
+    assert.match(stub.requests[0].url, /\/ns\/repo_example_project__/);
+    assert.match(stub.requests[0].body, /Ship the Bob plugin this week/);
+    assert.match(stub.requests[0].body, /<\|start\|>user<\|message\|>/);
+  });
+});
+
+describe('session format and MCP env', () => {
+  test('formats Bob JSONL into role turns and drops injected context', () => {
+    const raw = [
+      JSON.stringify({
+        type: 'user',
+        message: {
+          content:
+            'Remember cobalt.\n<supermemory-context>\nignore me\n</supermemory-context>',
+        },
+      }),
+      JSON.stringify({
+        type: 'assistant',
+        message: { content: 'stored' },
+      }),
+    ].join('\n');
+    const formatted = formatSession(raw);
+    assert.match(formatted, /<\|start\|>user<\|message\|>Remember cobalt\./);
+    assert.match(formatted, /<\|start\|>assistant<\|message\|>stored<\|end\|>/);
+    assert.doesNotMatch(formatted, /ignore me/);
+  });
+
+  test('drops unresolved Bob MCP env placeholders', () => {
+    const placeholder = ['$', '{env:SUPERMEMORY_API_KEY}'].join('');
+    const cleaned = envWithoutPlaceholders({
+      SUPERMEMORY_API_KEY: placeholder,
+      HOME: '/tmp/home',
+    });
+    assert.equal(cleaned.SUPERMEMORY_API_KEY, undefined);
+    assert.equal(cleaned.HOME, '/tmp/home');
+  });
+
+  test('mcp.json forwards Supermemory env into the Bob MCP process', () => {
+    const mcp = JSON.parse(readFileSync(join(ROOT, 'mcp.json'), 'utf8'));
+    assert.equal(
+      mcp.mcpServers.supermemory.env.SUPERMEMORY_API_KEY,
+      ['$', '{env:SUPERMEMORY_API_KEY}'].join(''),
+    );
+  });
+});
+
+describe('mcp proxy', () => {
+  test('initialize succeeds before login so Bob can keep the server', async (t) => {
+    const home = makeTempDir(t, 'mcp');
+    const child = spawn('node', [join(HOOKS_DIR, 'mcp-proxy.js')], {
+      env: { ...process.env, HOME: home, USERPROFILE: home },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    t.after(() => {
+      child.kill();
+    });
+    const reply = await new Promise((resolve, reject) => {
+      let stdout = '';
+      const timer = setTimeout(
+        () => reject(new Error(`mcp initialize timed out: ${stdout}`)),
+        4000,
+      );
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk;
+        const line = stdout.split('\n').find((entry) => entry.trim());
+        if (!line) return;
+        clearTimeout(timer);
+        resolve(JSON.parse(line));
+      });
+      child.on('error', reject);
+      child.stdin.write(
+        `${JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: { protocolVersion: '2024-11-05', capabilities: {} },
+        })}\n`,
+      );
+    });
+    assert.equal(reply.id, 1);
+    assert.equal(reply.result.serverInfo.name, 'supermemory');
+  });
+});
+
+describe('project config', () => {
+  test('honors an allowed Claude namespace for shared repo memory', async (t) => {
+    const { repo, home } = makeRepo(t);
+    mkdirSync(join(repo, '.claude', '.supermemory-claude'), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(repo, '.claude', '.supermemory-claude', 'config.json'),
+      JSON.stringify({ namespace: 'shared_team_space' }),
+    );
+    const script = `
+      process.env.HOME = ${JSON.stringify(home)};
+      const cfg = require(${JSON.stringify(join(HOOKS_DIR, 'lib', 'project-config.js'))});
+      const tags = require(${JSON.stringify(join(HOOKS_DIR, 'lib', 'container-tag.js'))});
+      console.log(JSON.stringify({
+        pending: cfg.getPendingScopes(${JSON.stringify(repo)}),
+        before: tags.getNamespace(${JSON.stringify(repo)}),
+      }));
+      cfg.allowProjectScopes(${JSON.stringify(repo)});
+      console.log(JSON.stringify({ after: tags.getNamespace(${JSON.stringify(repo)}) }));
+    `;
+    const result = spawnSync('node', ['-e', script], {
+      encoding: 'utf8',
+      env: { ...process.env, HOME: home, USERPROFILE: home },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    const [first, second] = result.stdout
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.deepEqual(first.pending, ['shared_team_space']);
+    assert.match(first.before, /^repo_example_project__/);
+    assert.equal(second.after, 'shared_team_space');
+  });
+});

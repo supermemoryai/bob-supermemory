@@ -1,0 +1,58 @@
+const { BRAND, gray } = require('./lib/colors');
+const { loadSettings, debugLog } = require('./lib/settings');
+const { readState, writeState } = require('./lib/session-state');
+const { readStdin, writeOutput } = require('./lib/stdin');
+
+const TOOL_NAME_RE = /^mcp__.*supermemory.*__(.+)$/;
+const READ_ONLY_TOOLS = new Set([
+  'search_memory',
+  'listSpaces',
+  'listMemories',
+  'listDocuments',
+  'getDocument',
+  'whoAmI',
+  'memory-graph',
+  'fetch-graph-data',
+  'get_profile',
+]);
+
+async function main() {
+  const settings = loadSettings();
+
+  try {
+    const input = await readStdin();
+    const tool = TOOL_NAME_RE.exec(input.tool_name || '')?.[1];
+
+    if (tool && READ_ONLY_TOOLS.has(tool)) {
+      debugLog(settings, 'Observing supermemory recall', { tool });
+      const query =
+        typeof input.tool_input?.query === 'string'
+          ? input.tool_input.query
+          : null;
+      if (tool === 'search_memory') {
+        const prev = readState(input.session_id, 'search') || {};
+        writeState(input.session_id, 'search', {
+          results: 0,
+          count: (prev.count || 0) + 1,
+          memories: prev.memories || 0,
+        });
+      }
+      writeOutput({
+        systemMessage: query
+          ? `${BRAND} ${gray('·')} recalling: ${query}`
+          : `${BRAND} ${gray('·')} recalling memories`,
+        continue: true,
+      });
+      return;
+    }
+
+    writeOutput({ continue: true, suppressOutput: true });
+  } catch (err) {
+    debugLog(settings, 'Recall approve error', { error: err.message });
+    writeOutput({ continue: true, suppressOutput: true });
+  }
+}
+
+main().catch(() => {
+  writeOutput({ continue: true, suppressOutput: true });
+});

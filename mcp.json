@@ -1,0 +1,30 @@
+{
+  "mcpServers": {
+    "supermemory": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${PLUGIN_ROOT}/hooks/mcp-proxy.js",
+        "https://mcp.supermemory.ai/mcp"
+      ],
+      "env": {
+        "SUPERMEMORY_API_KEY": "${env:SUPERMEMORY_API_KEY}",
+        "SUPERMEMORY_BOB_API_KEY": "${env:SUPERMEMORY_BOB_API_KEY}",
+        "SUPERMEMORY_API_URL": "${env:SUPERMEMORY_API_URL}",
+        "SUPERMEMORY_MCP_URL": "${env:SUPERMEMORY_MCP_URL}",
+        "SUPERMEMORY_DEBUG": "${env:SUPERMEMORY_DEBUG}"
+      },
+      "alwaysAllow": [
+        "search_memory",
+        "listSpaces",
+        "listMemories",
+        "listDocuments",
+        "getDocument",
+        "whoAmI",
+        "memory-graph",
+        "fetch-graph-data",
+        "get_profile"
+      ]
+    }
+  }
+}

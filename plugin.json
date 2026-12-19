@@ -1,0 +1,16 @@
+{
+  "name": "supermemory",
+  "displayName": "Supermemory",
+  "version": "0.1.0",
+  "description": "Persistent memory across IBM Bob sessions using Supermemory",
+  "category": "memory",
+  "author": {
+    "name": "Supermemory",
+    "email": "support@supermemory.ai"
+  },
+  "homepage": "https://supermemory.ai",
+  "repository": "https://github.com/supermemoryai/bob-supermemory",
+  "license": "MIT",
+  "privacyPolicy": "https://supermemory.ai/privacy/",
+  "keywords": ["ibm-bob", "plugin", "supermemory", "memory", "ai", "context"]
+}
