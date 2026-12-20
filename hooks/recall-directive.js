@@ -242,7 +242,7 @@ async function main() {
       );
       // Memories search can miss a fact saved moments ago. Hybrid search still
       // sees the new document or session, even when older memories already exist.
-      const [memoryResponse, hybridResponse] = await Promise.all([
+      const [memoryResult, hybridResult] = await Promise.allSettled([
         searchMemories(baseUrl, apiKey, namespace, query, {
           timeoutMs: memoriesTimeout,
           searchMode: 'memories',
@@ -252,6 +252,18 @@ async function main() {
           searchMode: 'hybrid',
         }),
       ]);
+      // Hybrid is extra recall. A hybrid miss must not throw away memories
+      // that already matched this prompt.
+      if (
+        memoryResult.status === 'rejected' &&
+        hybridResult.status === 'rejected'
+      ) {
+        throw memoryResult.reason;
+      }
+      const memoryResponse =
+        memoryResult.status === 'fulfilled' ? memoryResult.value : [];
+      const hybridResponse =
+        hybridResult.status === 'fulfilled' ? hybridResult.value : [];
       results = mergeResults(
         collectResults(memoryResponse),
         collectResults(hybridResponse),

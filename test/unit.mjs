@@ -620,6 +620,43 @@ describe('recall-directive hook', () => {
     assert.match(context, /amber-tryit-new/);
   });
 
+  test('keeps matched memories when hybrid search fails', async (t) => {
+    const { repo } = makeRepo(t);
+    const home = makeAuthedHome(t);
+    const stub = await startStubServer(t, (record, res) => {
+      const body = JSON.parse(record.body || '{}');
+      res.setHeader('Content-Type', 'application/json');
+      if (body.searchMode === 'hybrid') {
+        res.statusCode = 500;
+        res.end(JSON.stringify({ error: 'hybrid unavailable' }));
+        return;
+      }
+      res.end(
+        JSON.stringify({
+          results: [
+            {
+              memory: 'The deploy mascot is cobalt-tryit',
+              similarity: 0.91,
+            },
+          ],
+        }),
+      );
+    });
+    const { code, stdout, stderr } = await runHook(
+      'recall-directive.js',
+      {
+        session_id: 's-hybrid-fail',
+        cwd: repo,
+        prompt: 'what is the deploy mascot for this repository',
+      },
+      { HOME: home, USERPROFILE: home, SUPERMEMORY_API_URL: stub.url },
+    );
+    assert.equal(code, 0, stderr);
+    const context = JSON.parse(stdout).hookSpecificOutput.additionalContext;
+    assert.match(context, /deploy mascot is cobalt-tryit/);
+    assert.doesNotMatch(context, /Recall failed/);
+  });
+
   test('drops a failed session dump when a real memory already matched', async (t) => {
     const { repo } = makeRepo(t);
     const home = makeAuthedHome(t);
