@@ -2,6 +2,7 @@ const { BRAND, gray } = require('./lib/colors');
 const { loadSettings, debugLog } = require('./lib/settings');
 const { readState, writeState } = require('./lib/session-state');
 const { readStdin, writeOutput } = require('./lib/stdin');
+const { redactContent } = require('./vendor/core.cjs');
 
 const TOOL_NAME_RE = /^mcp__.*supermemory.*__(.+)$/;
 const READ_ONLY_TOOLS = new Set([
@@ -27,7 +28,7 @@ async function main() {
       debugLog(settings, 'Observing supermemory recall', { tool });
       const query =
         typeof input.tool_input?.query === 'string'
-          ? input.tool_input.query
+          ? redactContent(input.tool_input.query)
           : null;
       if (tool === 'search_memory') {
         const prev = readState(input.session_id, 'search') || {};

@@ -92,15 +92,12 @@ function writeBobDb(home, sessionId, messages, taskType = 'normal') {
 
 function isolatedEnv(env = {}) {
   const childEnv = { ...process.env, ...env };
-  for (const name of [
-    'SUPERMEMORY_API_KEY',
-    'SUPERMEMORY_BOB_API_KEY',
-    'SUPERMEMORY_API_URL',
-    'SUPERMEMORY_MCP_URL',
-    'SUPERMEMORY_CAPTURE_HEADLESS',
-    'SUPERMEMORY_DEBUG',
-  ]) {
-    if (!Object.hasOwn(env, name)) delete childEnv[name];
+  for (const name of Object.keys(childEnv)) {
+    if (
+      /^(SUPERMEMORY_|BOB_|CONDUCTOR_|VK_WORKSPACE_ID)/.test(name) &&
+      !Object.hasOwn(env, name)
+    )
+      delete childEnv[name];
   }
   return childEnv;
 }
@@ -152,13 +149,18 @@ function startStubServer(t, handler) {
   });
 }
 
-function makeAuthedHome(t, apiKey = 'sm_test_key_0123456789abcdef') {
-  const home = makeTempDir(t, 'home');
+function writeTestCredentials(home) {
+  const apiKey = 'test-only';
   mkdirSync(join(home, '.supermemory-bob'), { recursive: true });
   writeFileSync(
     join(home, '.supermemory-bob', 'credentials.json'),
     JSON.stringify({ apiKey }),
   );
+}
+
+function makeAuthedHome(t) {
+  const home = makeTempDir(t, 'home');
+  writeTestCredentials(home);
   return home;
 }
 
@@ -406,11 +408,7 @@ describe('session scope', () => {
 
   test('headless bob run skips hooks until opted in', async (t) => {
     const { repo, home } = makeRepo(t);
-    mkdirSync(join(home, '.supermemory-bob'), { recursive: true });
-    writeFileSync(
-      join(home, '.supermemory-bob', 'credentials.json'),
-      JSON.stringify({ apiKey: 'sm_test_key_0123456789abcdef' }),
-    );
+    writeTestCredentials(home);
     const stub = await startStubServer(t, (_record, res) => {
       res.setHeader('Content-Type', 'application/json');
       res.end(
@@ -453,6 +451,65 @@ describe('session scope', () => {
 });
 
 describe('recall-directive hook', () => {
+  test('never searches a private prompt or logs the prompt text', async (t) => {
+    const { repo, home } = makeRepo(t);
+    writeTestCredentials(home);
+    const stub = await startStubServer(t, (_, res) =>
+      res.end('{"results":[]}'),
+    );
+    for (const prompt of [
+      '<private>hidden value</private>\n<supermemory-context>injected</supermemory-context>',
+      '<PRIVATE>hidden value without a closing tag',
+    ]) {
+      const { code, stdout, stderr } = await runHook(
+        'recall-directive.js',
+        { session_id: 'private', cwd: repo, prompt },
+        {
+          HOME: home,
+          USERPROFILE: home,
+          SUPERMEMORY_API_URL: stub.url,
+          SUPERMEMORY_DEBUG: 'true',
+        },
+      );
+      assert.equal(code, 0, stderr);
+      assert.equal(JSON.parse(stdout).suppressOutput, true);
+      assert.doesNotMatch(stdout + stderr, /hidden value/);
+    }
+    assert.equal(stub.requests.length, 0);
+  });
+
+  test('redacts both search modes before applying the query limit', async (t) => {
+    const { repo, home } = makeRepo(t);
+    writeTestCredentials(home);
+    const stub = await startStubServer(t, (_, res) =>
+      res.end('{"results":[]}'),
+    );
+    const prompt =
+      'Review deployment <private>internal note</private> ' +
+      'x'.repeat(454) +
+      ' sm_' +
+      'z'.repeat(30);
+    const { code, stdout, stderr } = await runHook(
+      'recall-directive.js',
+      { session_id: 'mixed', cwd: repo, prompt },
+      {
+        HOME: home,
+        USERPROFILE: home,
+        SUPERMEMORY_API_URL: stub.url,
+        SUPERMEMORY_DEBUG: 'true',
+      },
+    );
+    assert.equal(code, 0, stderr);
+    assert.doesNotMatch(stdout + stderr, /internal note|Review deployment/);
+    assert.equal(stub.requests.length, 2);
+    for (const { body } of stub.requests) {
+      const { query } = JSON.parse(body);
+      assert.match(query, /^Review deployment \[REDACTED\]/);
+      assert.doesNotMatch(query, /internal note|sm_zz/);
+      assert.ok(query.length <= 500);
+    }
+  });
+
   test('searches with the prompt and injects the top matches', async (t) => {
     const { repo } = makeRepo(t);
     const home = makeAuthedHome(t);
@@ -758,13 +815,57 @@ describe('recall-approve hook', () => {
 });
 
 describe('capture hook', () => {
+  test('omits tool output and keeps private replies hidden through empty user rows', async (t) => {
+    const { repo, home } = makeRepo(t);
+    writeTestCredentials(home);
+    const db = writeBobDb(home, 'private-tools', [
+      { id: 'p1', role: 'user', content: '<private>hidden question</private>' },
+      {
+        id: 'p2',
+        role: 'user',
+        content: [{ type: 'tool_result', content: 'hidden result' }],
+      },
+      {
+        id: 'p3',
+        role: 'user',
+        content: '<system-reminder>internal</system-reminder>',
+      },
+      { id: 'p4', role: 'assistant', content: 'hidden reply' },
+      {
+        id: 'p5',
+        role: 'user',
+        content: [
+          { type: 'text', text: 'public question' },
+          { type: 'tool_result', content: 'hidden file' },
+        ],
+      },
+      { id: 'p6', role: 'assistant', content: 'public answer' },
+    ]);
+    const stub = await startStubServer(t, (_, res) =>
+      res.end('{"id":"sample","status":"queued"}'),
+    );
+    const { code, stderr } = await runHook(
+      'capture.js',
+      { session_id: 'private-tools', cwd: repo, hook_event_name: 'Stop' },
+      {
+        HOME: home,
+        USERPROFILE: home,
+        SUPERMEMORY_API_URL: stub.url,
+        SUPERMEMORY_BOB_DB: db,
+        SUPERMEMORY_CAPTURE_SYNC: 'true',
+      },
+    );
+    assert.equal(code, 0, stderr);
+    assert.equal(stub.requests.length, 1);
+    const { content } = JSON.parse(stub.requests[0].body);
+    assert.doesNotMatch(content, /hidden|internal/);
+    assert.match(content, /public question/);
+    assert.match(content, /public answer/);
+  });
+
   test('saves sqlite conversation turns to the repo container', async (t) => {
     const { repo, home } = makeRepo(t);
-    mkdirSync(join(home, '.supermemory-bob'), { recursive: true });
-    writeFileSync(
-      join(home, '.supermemory-bob', 'credentials.json'),
-      JSON.stringify({ apiKey: 'sm_test_key_0123456789abcdef' }),
-    );
+    writeTestCredentials(home);
     const db = writeBobDb(home, 'sess-cap', [
       { id: 'c1', role: 'user', content: 'Ship the Bob plugin this week.' },
       { id: 'c2', role: 'assistant', content: 'Queued the Bob plugin work.' },
@@ -799,11 +900,7 @@ describe('capture hook', () => {
 
   test('clears the recent-query cache after a successful save', async (t) => {
     const { repo, home } = makeRepo(t);
-    mkdirSync(join(home, '.supermemory-bob'), { recursive: true });
-    writeFileSync(
-      join(home, '.supermemory-bob', 'credentials.json'),
-      JSON.stringify({ apiKey: 'sm_test_key_0123456789abcdef' }),
-    );
+    writeTestCredentials(home);
     writeFileSync(
       join(home, '.supermemory-bob', 'recall-cache.json'),
       JSON.stringify([
@@ -850,11 +947,7 @@ describe('capture hook', () => {
 
   test('skips capture when the Stop snapshot cannot be read', async (t) => {
     const { repo, home } = makeRepo(t);
-    mkdirSync(join(home, '.supermemory-bob'), { recursive: true });
-    writeFileSync(
-      join(home, '.supermemory-bob', 'credentials.json'),
-      JSON.stringify({ apiKey: 'sm_test_key_0123456789abcdef' }),
-    );
+    writeTestCredentials(home);
     const stub = await startStubServer(t, (_record, res) => {
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ id: 'doc_bob', status: 'queued' }));

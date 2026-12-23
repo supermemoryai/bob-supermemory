@@ -1,23 +1,78 @@
 {
-  "name": "bob-supermemory-dev",
+  "name": "bob-supermemory",
   "version": "0.1.0",
   "description": "Supermemory plugin for IBM Bob Shell",
   "private": true,
+  "license": "MIT",
+  "homepage": "https://supermemory.ai",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/supermemoryai/bob-supermemory.git"
+  },
+  "bugs": {
+    "url": "https://github.com/supermemoryai/bob-supermemory/issues"
+  },
   "type": "commonjs",
+  "bin": {
+    "bob-supermemory": "scripts/install.mjs"
+  },
+  "files": [
+    "LICENSE",
+    "README.md",
+    "plugin.json",
+    "mcp.json",
+    "scripts/install.mjs",
+    "agents/context-gatherer.md",
+    "hooks/allow-scope.js",
+    "hooks/auth-server.js",
+    "hooks/capture-worker.js",
+    "hooks/capture.js",
+    "hooks/hooks.json",
+    "hooks/lib/api.js",
+    "hooks/lib/auth.js",
+    "hooks/lib/bob-db.js",
+    "hooks/lib/colors.js",
+    "hooks/lib/container-tag.js",
+    "hooks/lib/dedupe.js",
+    "hooks/lib/error-helpers.js",
+    "hooks/lib/last-session.js",
+    "hooks/lib/plugin-root.js",
+    "hooks/lib/project-config.js",
+    "hooks/lib/session-format.js",
+    "hooks/lib/session-scope.js",
+    "hooks/lib/session-state.js",
+    "hooks/lib/session.js",
+    "hooks/lib/settings.js",
+    "hooks/lib/stdin.js",
+    "hooks/lib/transcript.js",
+    "hooks/mcp-proxy.js",
+    "hooks/recall-approve.js",
+    "hooks/recall-directive.js",
+    "hooks/session-start.js",
+    "hooks/status.js",
+    "hooks/vendor/core.cjs",
+    "hooks/which-root.js",
+    "skills/allow-scope/SKILL.md",
+    "skills/context-gatherer/SKILL.md",
+    "skills/index/SKILL.md",
+    "skills/login/SKILL.md",
+    "skills/logout/SKILL.md",
+    "skills/status/SKILL.md"
+  ],
   "scripts": {
     "build:core": "node scripts/build-core.mjs",
     "install-plugin": "node scripts/install.mjs",
-    "test": "node --test test/unit.mjs",
+    "test": "node --test test/*.mjs",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
-    "format": "biome format --write ."
+    "format": "biome format --write .",
+    "release:check": "npm run lint && npm test && node scripts/package-release.mjs"
   },
   "engines": {
     "node": ">=22.15.0"
   },
   "devDependencies": {
     "@biomejs/biome": "2.3.13",
-    "esbuild": "0.25.12",
-    "supermemory": "5.0.1"
+    "esbuild": "0.25.12"
   }
 }

@@ -1,60 +1,57 @@
-import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from 'esbuild';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const candidates = [
-  join(here, '../core/src/index.ts'),
-  join(here, '../../worktrees/plugins-ibm-bob/core/src/index.ts'),
-  join(here, '../../plugins/core/src/index.ts'),
+const source = process.argv[2];
+const api = [
+  'CLOUD_URL',
+  'resolveConfig',
+  'createClient',
+  'isFullyPrivate',
+  'redactContent',
+  'redactSecrets',
+  'gitRoot',
+  'projectIdentity',
+  'projectName',
+  'repoTag',
+  'allowedScopesFile',
+  'allowRepoScopes',
+  'pendingRepoScopes',
+  'screenRepoConfig',
+  'createAuth',
+  'getOAuthConfig',
+  'memoryTools',
+  'runMcpServer',
+  'runMigrationWorker',
 ];
 
-function hasTrustExports(entry) {
-  const index = readFileSync(entry, 'utf8');
-  return (
-    index.includes('screenRepoConfig') && index.includes('pendingRepoScopes')
-  );
-}
-
-const entry = candidates.find(
-  (path) => existsSync(path) && hasTrustExports(path),
-);
-if (!entry) {
-  throw new Error(
-    'Shared core with repo-scope trust helpers not found. Use supermemoryai/plugins origin/main, not a dirty checkout that dropped those exports.',
-  );
-}
-
-await build({
-  entryPoints: [entry],
-  outfile: join(here, '../hooks/vendor/core.cjs'),
-  bundle: true,
-  platform: 'node',
-  target: 'node18',
-  format: 'cjs',
-  minify: true,
-  legalComments: 'none',
-  plugins: [
-    {
-      name: 'adapter-dependencies',
-      setup(esbuild) {
-        esbuild.onResolve({ filter: /^[^./]/ }, (args) =>
-          args.resolveDir === process.cwd() ||
-          args.importer.includes('node_modules')
-            ? undefined
-            : esbuild.resolve(args.path, {
-                kind: args.kind,
-                resolveDir: process.cwd(),
-              }),
-        );
-      },
+// The standalone plugin ships its runtime. Only maintainers refreshing the
+// bundle need a shared core checkout and esbuild.
+if (source) {
+  const { build } = await import('esbuild');
+  await build({
+    stdin: {
+      contents: `export { ${api.join(', ')} } from ${JSON.stringify(resolve(source))};`,
+      resolveDir: here,
     },
-  ],
-});
+    outfile: join(here, '../hooks/vendor/core.cjs'),
+    bundle: true,
+    platform: 'node',
+    target: 'node22',
+    format: 'cjs',
+    minify: true,
+    legalComments: 'none',
+  });
+} else {
+  console.log(
+    'Using the bundled core. To rebuild, pass a core/src/index.ts path.',
+  );
+}
 
-const built = createRequire(import.meta.url)('../hooks/vendor/core.cjs');
-if (typeof built.screenRepoConfig !== 'function') {
-  throw new Error(`Built core from ${entry} is missing screenRepoConfig`);
+const core = createRequire(import.meta.url)('../hooks/vendor/core.cjs');
+for (const name of api) {
+  if (typeof core[name] !== (name === 'CLOUD_URL' ? 'string' : 'function')) {
+    throw new Error(`Bundled core is missing ${name}`);
+  }
 }
