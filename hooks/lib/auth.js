@@ -62,7 +62,7 @@ if (require.main === module) {
     } else if (command === 'logout') {
       await clearCredentials();
       console.log(
-        'Supermemory disconnected. Automatic login is paused until you run login.',
+        'Saved login cleared. Automatic login is paused. If you use API keys, unset SUPERMEMORY_BOB_API_KEY and SUPERMEMORY_API_KEY and restart Bob to disconnect.',
       );
     } else if (command === 'status') {
       const credentials = auth.loadCredentialData();

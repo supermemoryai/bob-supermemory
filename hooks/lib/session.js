@@ -96,14 +96,16 @@ function readRawDelta(sessionId, options = {}) {
   for (const message of messages.slice(start)) {
     lastId = message.id;
     capturedCount += 1;
-    if (message.role === 'system') continue;
+    if (message.role !== 'user' && message.role !== 'assistant') continue;
     const text = cleanContent(message.text);
     if (message.role === 'user') {
+      // An injected block or tool result alone doesn't start a new user turn.
+      if (!text) continue;
       hidden =
         isFullyPrivate(text) ||
         (!options.captureSubagents &&
           isHostNotificationEntry(toEntry(message)));
-      if (!openingSeen && text) {
+      if (!openingSeen && !hidden) {
         openingSeen = true;
         opening = {
           text,
@@ -111,8 +113,7 @@ function readRawDelta(sessionId, options = {}) {
         };
       }
     }
-    if (hidden) continue;
-    if (!text && message.role !== 'assistant') continue;
+    if (hidden || !text) continue;
     if (message.role === 'assistant') {
       const hash = sha256(text);
       if (hash === lastReply) continue;
@@ -148,9 +149,7 @@ function readRawDelta(sessionId, options = {}) {
       JSON.stringify({
         type: 'assistant',
         message: {
-          content: [
-            { type: 'text', text: redactContent(lastAssistantMessage) },
-          ],
+          content: [{ type: 'text', text: redactContent(finalText) }],
         },
       }),
     );

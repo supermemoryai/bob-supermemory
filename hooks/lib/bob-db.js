@@ -47,7 +47,9 @@ function contentText(data) {
         if (block?.type === 'text' && typeof block.text === 'string') {
           return block.text;
         }
-        if (typeof block?.content === 'string') return block.content;
+        // Tool results can contain entire files, including credentials.
+        if (!block?.type && typeof block?.content === 'string')
+          return block.content;
         return '';
       })
       .filter(Boolean)

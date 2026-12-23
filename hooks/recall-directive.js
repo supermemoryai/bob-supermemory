@@ -23,6 +23,8 @@ const {
 } = require('./lib/session-state');
 const { getSkipReason } = require('./lib/session-scope');
 const { readStdin, writeOutput } = require('./lib/stdin');
+const { cleanContent } = require('./lib/transcript');
+const { isFullyPrivate, redactContent } = require('./vendor/core.cjs');
 
 // Recall is performed HERE, not delegated to the model: the hook searches
 // supermemory with the prompt itself and injects the top matches, so recall
@@ -196,7 +198,11 @@ async function main() {
       return;
     }
     const cwd = input.cwd || process.cwd();
-    const prompt = (input.prompt || '').trim();
+    const prompt = cleanContent(input.prompt);
+    if (isFullyPrivate(prompt)) {
+      writeOutput({ continue: true, suppressOutput: true });
+      return;
+    }
     const { directive } = getRecallConfig(cwd);
 
     if (directive) {
@@ -215,7 +221,8 @@ async function main() {
     }
 
     const namespace = getNamespace(cwd);
-    const query = prompt.slice(0, MAX_QUERY_LENGTH);
+    // Redact before truncating so a token crossing the limit can't leak a prefix.
+    const query = redactContent(prompt).slice(0, MAX_QUERY_LENGTH);
     const projectConfig = loadProjectConfig(cwd);
     const requestStarted = Date.now();
     let apiKey;
@@ -318,7 +325,6 @@ async function main() {
     }
 
     debugLog(settings, 'Prompt recall', {
-      query: prompt.slice(0, 80),
       hits: results.length,
       fresh: fresh.length,
     });

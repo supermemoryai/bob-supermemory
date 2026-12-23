@@ -17,4 +17,4 @@ Sign out of Supermemory.
    node "$ROOT/hooks/lib/auth.js" logout
    ```
 
-2. Tell the user that memory is now off until they sign in again. Memories already saved stay in their Supermemory account.
+2. Tell the user that the saved login was cleared and automatic sign-in is paused. If they configured `SUPERMEMORY_BOB_API_KEY` or `SUPERMEMORY_API_KEY`, they must also unset those keys and restart Bob to disconnect. Never display their values. Saved memories stay in their Supermemory account.
