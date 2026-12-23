@@ -2,9 +2,7 @@
   "name": "bob-supermemory",
   "version": "0.1.0",
   "description": "Supermemory plugin for IBM Bob Shell",
-  "publishConfig": {
-    "access": "public"
-  },
+  "private": true,
   "license": "MIT",
   "homepage": "https://supermemory.ai",
   "repository": {

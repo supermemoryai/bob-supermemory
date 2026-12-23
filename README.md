@@ -4,7 +4,15 @@ Give [Bob Shell](https://bob.ibm.com/docs/shell) project memory across tasks. Te
 
 ## Install
 
-You'll need [Bob Shell 2.1 or later](https://bob.ibm.com/docs/shell/getting-started/install-and-setup), Node.js 24 or later with npm, Git, and a [Supermemory account](https://console.supermemory.ai).
+You'll need [Bob Shell 2.1 or later](https://bob.ibm.com/docs/shell/getting-started/install-and-setup), Node.js 24 or later with npm, and a [Supermemory account](https://console.supermemory.ai).
+
+If `npx supermemory@latest plugin --help` lists `bob`, run the following command.
+
+```sh
+npx supermemory@latest plugin --only bob
+```
+
+You can also install directly from GitHub with Git installed.
 
 ```sh
 npx github:supermemoryai/bob-supermemory
@@ -16,7 +24,7 @@ The installer checks `bob --version` and copies the plugin to `~/.bob/plugins/su
 
 1. Restart `bob chat` in a project you trust. Sign in to Bob if prompted. Stay in Agent mode.
 2. If Bob asks about [folder trust](https://bob.ibm.com/docs/shell/security/trusted-folders), review the project before choosing **Trust folder**.
-3. Complete the Supermemory sign-in in your browser. In Bob, type `$supermemory:status` to check the connection. Bob may ask you to approve the skill or command.
+3. If you haven't signed in to Supermemory yet, complete sign-in in your browser. In Bob, type `$supermemory:status` to check the connection. Bob may ask you to approve the skill or command.
 
 Once connected, the plugin automatically sends prompts and conversation turns to Supermemory. See [what gets shared](#what-gets-shared) before using it with sensitive projects.
 

@@ -1,6 +1,6 @@
 # Releasing Supermemory for IBM Bob
 
-`npx github:supermemoryai/bob-supermemory` installs from the default GitHub branch. Treat changes to that branch as user-facing. Publishing a GitHub release does not publish the standalone npm package.
+`npx github:supermemoryai/bob-supermemory` installs from the default GitHub branch. Treat changes to that branch as user-facing. Keep this package private on npm. The Supermemory CLI downloads the public GitHub archive at a pinned commit.
 
 ## Prepare a version
 
@@ -42,17 +42,6 @@ gh release create "v$version" "$archive" "$archive.sha256" \
   --title "Supermemory for IBM Bob v$version"
 ```
 
-After publication, check the versioned install with `npx --allow-git=root "github:supermemoryai/bob-supermemory#v$version" --version`. To roll back, install the previous release tag. Keep published tags unchanged.
+After publication, update the pinned revision and version in the Supermemory CLI together. Verify the bundled CLI with `npx supermemory@latest plugin --only bob` after its release.
 
-## Standalone npm package
-
-Use the same verified archive for npm. Confirm the publisher is a Supermemory maintainer and controls the package name. Check the dry run before publishing a stable version.
-
-```sh
-npm whoami --registry=https://registry.npmjs.org/
-npm publish "$archive" --access public --dry-run
-npm publish "$archive" --access public
-npm view "bob-supermemory@$version" version bin dist.integrity
-```
-
-Verify `npx bob-supermemory install` in a clean directory with a temporary home before adding the registry command to the README. Versions on npm cannot be reused.
+Check the versioned install with `npx --allow-git=root "github:supermemoryai/bob-supermemory#v$version" --version`. To roll back, install the previous release tag. Keep published tags unchanged.

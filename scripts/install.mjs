@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url';
 const root = realpathSync(join(dirname(fileURLToPath(import.meta.url)), '..'));
 const pluginDest = join(homedir(), '.bob', 'plugins', 'supermemory');
 const pkg = readJson(join(root, 'package.json'));
-const usage = `Usage: bob-supermemory [install|update|uninstall]
+const usage = `Usage: npx github:supermemoryai/bob-supermemory [install|uninstall]
 
 Install or update Supermemory in ${pluginDest}.
 Use --version to print the plugin version, or --help for this message.`;
