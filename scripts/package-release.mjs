@@ -17,6 +17,8 @@ assert.equal(
   'Update package.json and plugin.json together',
 );
 assert.equal(pkg.name, 'bob-supermemory');
+assert.notEqual(pkg.private, true, 'The installer must be publishable');
+assert.equal(pkg.bin[pkg.name], 'scripts/install.mjs');
 for (const entry of [lock, lock.packages['']]) {
   assert.equal(entry.name, pkg.name, 'Regenerate package-lock.json');
   assert.equal(entry.version, pkg.version, 'Regenerate package-lock.json');

@@ -10,6 +10,8 @@ You'll need [Bob Shell 2.1 or later](https://bob.ibm.com/docs/shell/getting-star
 npx github:supermemoryai/bob-supermemory
 ```
 
+If npm 12 reports `EALLOWGIT`, allow the GitHub package for this command with `npx --allow-git=root github:supermemoryai/bob-supermemory`.
+
 The installer checks `bob --version` and copies the plugin to `~/.bob/plugins/supermemory`. You don't need to clone this repo or build anything.
 
 1. Restart `bob chat` in a project you trust. Sign in to Bob if prompted. Stay in Agent mode.

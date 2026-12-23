@@ -1,6 +1,6 @@
 # Releasing Supermemory for IBM Bob
 
-`npx github:supermemoryai/bob-supermemory` installs from the default GitHub branch. Treat changes to that branch as user-facing. The package is marked private to prevent an accidental npm registry publish.
+`npx github:supermemoryai/bob-supermemory` installs from the default GitHub branch. Treat changes to that branch as user-facing. Publishing a GitHub release does not publish the standalone npm package.
 
 ## Prepare a version
 
@@ -25,7 +25,7 @@ From a shell with Bob installed, test the exact revision using a temporary home.
 ```sh
 revision=$(git rev-parse HEAD)
 test_home=$(mktemp -d)
-HOME="$test_home" npx --yes "github:supermemoryai/bob-supermemory#$revision"
+HOME="$test_home" npx --yes --allow-remote=root "https://codeload.github.com/supermemoryai/bob-supermemory/tar.gz/$revision" install
 HOME="$test_home" node "$test_home/.bob/plugins/supermemory/hooks/status.js"
 HOME="$test_home" node "$test_home/.bob/plugins/supermemory/scripts/install.mjs" --uninstall
 ```
@@ -42,4 +42,17 @@ gh release create "v$version" "$archive" "$archive.sha256" \
   --title "Supermemory for IBM Bob v$version"
 ```
 
-After publication, check the versioned install with `npx "github:supermemoryai/bob-supermemory#v$version" --version`. To roll back, install the previous release tag. Keep published tags unchanged.
+After publication, check the versioned install with `npx --allow-git=root "github:supermemoryai/bob-supermemory#v$version" --version`. To roll back, install the previous release tag. Keep published tags unchanged.
+
+## Standalone npm package
+
+Use the same verified archive for npm. Confirm the publisher is a Supermemory maintainer and controls the package name. Check the dry run before publishing a stable version.
+
+```sh
+npm whoami --registry=https://registry.npmjs.org/
+npm publish "$archive" --access public --dry-run
+npm publish "$archive" --access public
+npm view "bob-supermemory@$version" version bin dist.integrity
+```
+
+Verify `npx bob-supermemory install` in a clean directory with a temporary home before adding the registry command to the README. Versions on npm cannot be reused.
